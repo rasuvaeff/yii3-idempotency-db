@@ -761,6 +761,46 @@ final class SqliteIntegrationTest
         Assert::same($this->fetchRow('double-store')['body'], 'first');
     }
 
+    /**
+     * A write that failed spent nothing: the retry the middleware makes after
+     * a successful handler must still finish our own claim row (#37).
+     */
+    public function aFailedStoreKeepsTheFenceForTheRetry(): void
+    {
+        $key = new IdempotencyKey(value: 'retried-store');
+        $storage = $this->createStorage(claimTtlSeconds: 3600);
+        $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
+        $record = IdempotencyRecord::restore(
+            key: $key,
+            fingerprint: new IdempotencyFingerprint(hash: 'h1'),
+            response: new IdempotencyResponse(statusCode: 201, headers: [], body: 'charged'),
+            expiresAt: $this->now->modify('+3600 seconds'),
+        );
+        $this->db->getActivePdo()->exec(
+            "CREATE TRIGGER refuse_update BEFORE UPDATE ON idempotency_keys BEGIN SELECT RAISE(ABORT, 'deadlock'); END",
+        );
+
+        $failure = null;
+
+        try {
+            $storage->store(record: $record);
+        } catch (\Throwable $caught) {
+            $failure = $caught;
+        }
+
+        Assert::notNull($failure);
+        Assert::string($failure->getMessage())->contains('deadlock');
+
+        $this->db->getActivePdo()->exec('DROP TRIGGER refuse_update');
+        $storage->store(record: $record);
+
+        $row = $this->fetchRow('retried-store');
+        Assert::notNull($row);
+        Assert::same((int) $row['claimed'], 0);
+        Assert::same($row['body'], 'charged');
+        Assert::same($storage->load(key: $key)?->response->statusCode, 201);
+    }
+
     public function deleteExpiredRemovesOnlyExpiredRows(): void
     {
         $storage = $this->createStorage(claimTtlSeconds: 60);

@@ -192,7 +192,7 @@ predicate, but the two kinds differ:
 |---|---|
 | Expiration cleanup (`load()`, stale-claim reclaim) | The `claimed` flag the caller read plus `expires_at <= now` — the row must still be the expired one it judged |
 | Claim release (`release()`) | The **exact** `expires_at` this instance's own `claim()` wrote — the ownership token; a takeover necessarily wrote a later one |
-| Response store (`store()`) | The same exact-deadline token on the `UPDATE`; the fallback INSERT only into an absent key |
+| Response store (`store()`) | The same exact-deadline token on the `UPDATE`; the fallback INSERT only into an absent key. An `UPDATE` that throws keeps the token, so a retried `store()` still finishes the claim row |
 
 An unconditional `DELETE WHERE key = :k` cannot tell the row the caller judged
 from a fresh one a competitor created in between, so at the TTL boundary two
