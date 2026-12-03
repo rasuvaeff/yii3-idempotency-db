@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a fenced `UPDATE` in `store()` that threw (deadlock, lost connection) had already spent the claim's fence token, so a second `store()` of the same record fell through to an `INSERT` that lost to the claim row and stored nothing (#37). The token is now put back when the write fails. yii3-idempotency retries a failed `store()` once after a successful handler (rasuvaeff/yii3-idempotency#46), and that retry now completes the claim.
+
 ## 3.1.1 — 2026-11-25
 
 - Fixed: a failed in-band sweep of expired rows no longer fails the `claim()` that

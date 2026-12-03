@@ -107,7 +107,11 @@ make release-check
   An unconditional upsert here let the slow original handler overwrite the
   replacement claim after a takeover — both responses delivered. Reading and
   spending the token is one `ClaimDeadlines::forget()` call; never replace the
-  fence with an upsert.
+  fence with an upsert. A fenced `UPDATE` that throws puts the deadline back
+  (`remember()`) before rethrowing: nothing was written, and the core retries a
+  failed `store()` once after a successful handler (yii3-idempotency#46) — a
+  spent token would send that retry to an INSERT that loses to our own claim
+  row and stores nothing (#37).
 - **A body that is not valid UTF-8, or holds a NUL byte, is base64-encoded** and
   the row's `body_encoding` says so; a `text` column cannot hold those bytes
   (PostgreSQL rejects them) and failing in `store()` fails a request whose side

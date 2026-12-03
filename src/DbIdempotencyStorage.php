@@ -204,23 +204,16 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
         $deadline = $this->claimDeadlines->forget(key: $record->key->value);
 
         if ($deadline !== null) {
-            $affected = $this->db->createCommand()->update(
-                table: $this->table,
-                columns: [
-                    'status_code' => $record->response->statusCode,
-                    'headers' => $headers,
-                    'body' => $body,
-                    'body_encoding' => $encoding,
-                    'expires_at' => $this->formatDateTime($record->expiresAt),
-                    'claimed' => 0,
-                ],
-                condition: [
-                    'and',
-                    ['key' => $record->key->value],
-                    ['claimed' => true],
-                    ['expires_at' => $deadline],
-                ],
-            )->execute();
+            try {
+                $affected = $this->fencedUpdate(record: $record, headers: $headers, body: $body, encoding: $encoding, deadline: $deadline);
+            } catch (\Throwable $failure) {
+                // Nothing was written, so the token is not spent: a retry of
+                // this store() must still take the fenced path, not fall
+                // through to an INSERT that loses to our own claim row.
+                $this->claimDeadlines->remember(key: $record->key->value, deadline: $deadline);
+
+                throw $failure;
+            }
 
             // Our claim row took the response; the token is already spent.
             if ($affected > 0) {
@@ -382,5 +375,26 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
         return $dateTime
             ->setTimezone(new \DateTimeZone('UTC'))
             ->format(self::DATETIME_FORMAT);
+    }
+
+    private function fencedUpdate(IdempotencyRecord $record, string $headers, string $body, string $encoding, string $deadline): int
+    {
+        return $this->db->createCommand()->update(
+            table: $this->table,
+            columns: [
+                'status_code' => $record->response->statusCode,
+                'headers' => $headers,
+                'body' => $body,
+                'body_encoding' => $encoding,
+                'expires_at' => $this->formatDateTime($record->expiresAt),
+                'claimed' => 0,
+            ],
+            condition: [
+                'and',
+                ['key' => $record->key->value],
+                ['claimed' => true],
+                ['expires_at' => $deadline],
+            ],
+        )->execute();
     }
 }
