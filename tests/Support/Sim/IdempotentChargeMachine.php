@@ -49,7 +49,8 @@ use Yiisoft\Test\Support\SimpleCache\MemorySimpleCache;
  *
  * The guarantees: a client never receives two different successful answers
  * for one key (checked after every step), every client gets its answer, and
- * each key is charged once (checked after the drain).
+ * each key is charged exactly once — neither twice nor never (checked after
+ * the drain).
  *
  * `respectClaimTtl` keeps every in-flight request shorter than the claim TTL
  * (the deployment rule `claimTtlSeconds` documents); the client timeout is
@@ -276,6 +277,15 @@ final class IdempotentChargeMachine
             },
             trace: $this->trace,
         );
+
+        $uncharged = $this->charged->missing(self::KEYS);
+
+        if ($uncharged !== []) {
+            throw new SimulationViolation(
+                \sprintf('Answered 2xx but never charged: %s', implode(', ', $uncharged)),
+                $this->trace,
+            );
+        }
 
         if ($this->charged->duplicates() !== []) {
             throw new SimulationViolation(
