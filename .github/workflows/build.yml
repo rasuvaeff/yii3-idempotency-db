@@ -108,7 +108,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           coverage: none
-          extensions: json
+          extensions: json, mbstring
           tools: composer:v2
 
       - name: Cache Composer dependencies
@@ -145,7 +145,7 @@ jobs:
         with:
           php-version: '8.3'
           coverage: none
-          extensions: json
+          extensions: json, mbstring
           tools: composer:v2
 
       - name: Cache Composer dependencies
@@ -178,7 +178,7 @@ jobs:
         with:
           php-version: '8.4'
           coverage: pcov
-          extensions: json
+          extensions: json, mbstring
           tools: composer:v2
 
       - name: Cache Composer dependencies
@@ -191,8 +191,24 @@ jobs:
       - name: Install dependencies
         run: composer install --no-interaction --no-progress --prefer-dist
 
+      - name: Restore property regression corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/property-db
+          key: property-db-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: property-db-
+
       - name: Test with coverage
         run: composer test:coverage:ci
+        env:
+          PROPERTY_DB: ${{ github.workspace }}/build/property-db
+
+      - name: Save property regression corpus
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/property-db
+          key: property-db-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Mutation testing
         run: composer mutation
@@ -249,7 +265,7 @@ jobs:
         with:
           php-version: '8.4'
           coverage: none
-          extensions: json, pdo_mysql, pdo_pgsql, pdo_sqlite
+          extensions: json, mbstring, pdo_mysql, pdo_pgsql, pdo_sqlite
           tools: composer:v2
 
       - name: Install dependencies
@@ -278,7 +294,7 @@ jobs:
         with:
           php-version: '8.4'
           coverage: none
-          extensions: json, bcmath, intl
+          extensions: json, bcmath, intl, mbstring
           tools: composer:v2
 
       - name: Cache Composer dependencies
