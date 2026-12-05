@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.1.3 — 2026-12-05
 
 - Tests: a deterministic simulation of paying clients, worker processes and the database storage under `IdempotencyMiddleware` (rasuvaeff/property-testing-sim 0.2) is now a regression test: it found rasuvaeff/yii3-idempotency#46 in three steps and stays green with the fix.
 - The minimum `rasuvaeff/yii3-idempotency` is now 2.3.3, the release that fixes #46.
