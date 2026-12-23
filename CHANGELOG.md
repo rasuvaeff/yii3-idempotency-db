@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.2.0 — 2026-12-23
 
 - Fixed: on MySQL and MariaDB a response over 65,535 bytes (about 48 KB of binary, stored as base64) was sent but not stored, so a retry after the claim TTL ran the handler again. The new migration `M261223000000WidenIdempotencyBody` widens `body` to `LONGTEXT` there; it skips a column already widened by hand and does nothing on PostgreSQL and SQLite. It rebuilds the table — see UPGRADE.md (#44).
 

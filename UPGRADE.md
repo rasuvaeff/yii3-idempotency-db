@@ -1,6 +1,6 @@
 # Upgrade guide
 
-## 3.1 → unreleased
+## 3.1 → 3.2
 
 ### MySQL and MariaDB: widen `body`
 
