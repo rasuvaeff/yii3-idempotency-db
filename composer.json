@@ -37,6 +37,7 @@
         "rasuvaeff/property-testing-sim": "^0.2",
         "rasuvaeff/property-testing-testo": "^1.0",
         "rasuvaeff/rector-named-literals": "^1.0",
+        "rasuvaeff/understudy-testo": "^1.2",
         "rector/rector": "^2.4",
         "roave/backward-compatibility-check": "^8.0",
         "testo/bridge-infection": "^0.1.6",
@@ -83,7 +84,7 @@
     },
     "extra": {
         "branch-alias": {
-            "dev-master": "3.1.x-dev"
+            "dev-master": "3.2.x-dev"
         },
         "config-plugin": {
             "di": "di.php",

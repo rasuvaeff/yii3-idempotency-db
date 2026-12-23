@@ -12,6 +12,7 @@ use Rasuvaeff\Yii3Idempotency\IdempotencyResponse;
 use Rasuvaeff\Yii3IdempotencyDb\DbIdempotencyStorage;
 use Rasuvaeff\Yii3IdempotencyDb\Migration\M260611000000CreateIdempotencyKeysTable;
 use Rasuvaeff\Yii3IdempotencyDb\Migration\M260822000000AddBodyEncodingColumn;
+use Rasuvaeff\Yii3IdempotencyDb\Migration\M261223000000WidenIdempotencyBody;
 use Testo\Assert;
 use Testo\Codecov\CoversNothing;
 use Testo\Test;
@@ -58,6 +59,7 @@ final class CrossDatabaseMigrationTest
 
             $create->up($builder);
             $addEncoding->up($builder);
+            $this->bodyIsWidenedOnceAndNeverNarrowed($database, $db, $builder);
 
             // the runtime contract against the migrated table on a real
             // engine: claim writes the column the second migration added, so
@@ -99,6 +101,19 @@ final class CrossDatabaseMigrationTest
             Assert::same($loaded->response->headers, ['Location' => ['/guestbook?page=3']]);
             Assert::same($loaded->response->body, '{"ok":true}');
 
+            // over the 65,535 bytes a MySQL `text` holds; binary, so base64 makes
+            // it longer still (#44)
+            $longBody = str_repeat("\xff", 70_000);
+            $longKey = new IdempotencyKey(value: 'cross-db-long');
+            Assert::true($storage->claim(key: $longKey, fingerprint: $fingerprint));
+            $storage->store(record: IdempotencyRecord::restore(
+                key: $longKey,
+                fingerprint: $fingerprint,
+                response: new IdempotencyResponse(statusCode: 200, headers: [], body: $longBody),
+                expiresAt: $now->modify('+3600 seconds'),
+            ));
+            Assert::true($storage->load(key: $longKey)?->response->body === $longBody);
+
             $addEncoding->down($builder);
             $create->down($builder);
 
@@ -107,6 +122,24 @@ final class CrossDatabaseMigrationTest
             $db->createCommand('DROP TABLE IF EXISTS idempotency_keys')->execute();
             $db->close();
         }
+    }
+
+    private function bodyIsWidenedOnceAndNeverNarrowed(string $database, ConnectionInterface $db, MigrationBuilder $builder): void
+    {
+        $widen = new M261223000000WidenIdempotencyBody();
+        $bodyType = static fn(): ?string => $db->getTableSchema('idempotency_keys', true)?->getColumn('body')?->getDbType();
+
+        if ($database === 'mysql') {
+            $db->createCommand('ALTER TABLE idempotency_keys MODIFY body MEDIUMTEXT NOT NULL')->execute();
+            $widen->up($builder);
+            Assert::same($bodyType(), 'mediumtext');
+            $db->createCommand('ALTER TABLE idempotency_keys MODIFY body TEXT NOT NULL')->execute();
+        }
+
+        $widen->up($builder);
+        $widen->down($builder);
+        Assert::same($bodyType(), $database === 'mysql' ? 'longtext' : 'text');
+        Assert::true($db->getTableSchema('idempotency_keys', true)?->getColumn('body')?->isNotNull());
     }
 
     private function connection(string $database): ConnectionInterface

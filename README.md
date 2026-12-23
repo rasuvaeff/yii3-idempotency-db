@@ -77,13 +77,20 @@ return [
 ./yii migrate:down --limit=1
 ```
 
-The package ships two migrations, and **both are required**:
+The package ships three migrations. The first two are **required** everywhere, the
+third on MySQL and MariaDB:
 `M260611000000CreateIdempotencyKeysTable` creates the table, and
 `M260822000000AddBodyEncodingColumn` adds the `body_encoding` column that every
 claim writes. An installation created before that column existed must run
 `migrate:up` before deploying this version — see [UPGRADE.md](UPGRADE.md).
 Reverting the second one needs a driver that implements `DROP COLUMN`, which
 `yiisoft/db-sqlite` does not.
+
+`M261223000000WidenIdempotencyBody` widens `body` from `TEXT` to `LONGTEXT` on
+MySQL and MariaDB and does nothing elsewhere. `TEXT` ends at 65,535 bytes there
+(about 48 KB of binary, which is stored as base64). A longer response is sent to
+the client but not stored, so after the claim TTL a retry **runs the handler
+again**. Its `down()` keeps the wider column.
 
 `yiisoft/db-migration` resolves the migration through `Injector::make()`, so
 it picks up the table-name value object from the container the same way the
@@ -121,7 +128,7 @@ table.
 | `fingerprint` | `VARCHAR(64)` | SHA-256 hash of method + path + query + body |
 | `status_code` | `SMALLINT` | HTTP response status code |
 | `headers` | `TEXT` | JSON-encoded response headers (`array<string, list<string>>`) |
-| `body` | `TEXT` | Response body (base64 when `body_encoding` says so) |
+| `body` | `TEXT`; `LONGTEXT` on MySQL/MariaDB | Response body (base64 when `body_encoding` says so) |
 | `body_encoding` | `VARCHAR(16)` | `plain` or `base64` — how `body` is stored |
 | `expires_at` | `VARCHAR(30)` | Expiration timestamp (UTC, `Y-m-d H:i:s`) |
 | `claimed` | `BOOLEAN` | Whether the key is claimed (in-progress) |
