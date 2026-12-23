@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: on MySQL and MariaDB a response over 65,535 bytes (about 48 KB of binary, stored as base64) was sent but not stored, so a retry after the claim TTL ran the handler again. The new migration `M261223000000WidenIdempotencyBody` widens `body` to `LONGTEXT` there; it skips a column already widened by hand and does nothing on PostgreSQL and SQLite. It rebuilds the table — see UPGRADE.md (#44).
+
 ## 3.1.3 — 2026-12-05
 
 - Tests: a deterministic simulation of paying clients, worker processes and the database storage under `IdempotencyMiddleware` (rasuvaeff/property-testing-sim 0.2) is now a regression test: it found rasuvaeff/yii3-idempotency#46 in three steps and stays green with the fix.

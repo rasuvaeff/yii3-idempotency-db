@@ -77,13 +77,20 @@ return [
 ./yii migrate:down --limit=1
 ```
 
-Пакет содержит две миграции, и **обе обязательны**:
+Пакет содержит три миграции. Первые две **обязательны** везде, третья — на MySQL и
+MariaDB:
 `M260611000000CreateIdempotencyKeysTable` создаёт таблицу, а
 `M260822000000AddBodyEncodingColumn` добавляет колонку `body_encoding`, которую
 пишет каждый claim. Установка, созданная до появления этой колонки, обязана
 выполнить `migrate:up` до деплоя этой версии — см. [UPGRADE.md](UPGRADE.md).
 Откат второй миграции требует драйвера с поддержкой `DROP COLUMN`, которой в
 `yiisoft/db-sqlite` нет.
+
+`M261223000000WidenIdempotencyBody` расширяет `body` с `TEXT` до `LONGTEXT` в MySQL
+и MariaDB, в остальных базах ничего не делает. `TEXT` там вмещает 65 535 байт
+(около 48 КБ бинарных данных: они хранятся в base64). Более длинный ответ уходит
+клиенту, но не сохраняется, поэтому после claim TTL повторный запрос **снова
+запустит обработчик**. `down()` оставляет колонку широкой.
 
 `yiisoft/db-migration` строит миграцию через `Injector::make()`, поэтому она
 получает value object имени таблицы из контейнера так же, как и хранилище —
@@ -121,7 +128,7 @@ return [
 | `fingerprint` | `VARCHAR(64)` | SHA-256 хеш method + path + query + body |
 | `status_code` | `SMALLINT` | HTTP status code ответа |
 | `headers` | `TEXT` | JSON-закодированные заголовки ответа (`array<string, list<string>>`) |
-| `body` | `TEXT` | Тело ответа (base64, если так говорит `body_encoding`) |
+| `body` | `TEXT`; `LONGTEXT` в MySQL/MariaDB | Тело ответа (base64, если так говорит `body_encoding`) |
 | `body_encoding` | `VARCHAR(16)` | `plain` или `base64` — как хранится `body` |
 | `expires_at` | `VARCHAR(30)` | Timestamp истечения (UTC, `Y-m-d H:i:s`) |
 | `claimed` | `BOOLEAN` | Захвачен ли ключ (идёт обработка) |

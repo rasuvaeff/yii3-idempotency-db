@@ -12,7 +12,7 @@ A migration for `yiisoft/db-migration` ships in `src/Migration/`.
 
 Namespace: `Rasuvaeff\Yii3IdempotencyDb`.
 Public API: `DbIdempotencyStorage`, `Exception\InvalidRecordRowException`, and the
-two migrations in `Migration\`.
+three migrations in `Migration\`.
 `RecordRowMapper` and `ClaimDeadlines` are `@internal` (row → `IdempotencyRecord`
 mapping and the per-instance claim-ownership map, both unit-tested directly).
 
@@ -142,7 +142,10 @@ make release-check
 - `release()` deletes the claim row this instance took (used on handler error to
   unclaim); it is a no-op against a finished record or a claim someone else owns.
 - Row → `IdempotencyRecord` mapping lives in `RecordRowMapper` (pure, unit-tested).
-- Both migrations are required; `M260822000000AddBodyEncodingColumn` adds the
+- `M261223000000WidenIdempotencyBody` acts on the MySQL driver only: `TEXT` ends at
+  65,535 bytes there, and an unstored response means a second handler run after
+  the claim TTL (#44).
+- The first two migrations are required everywhere; `M260822000000AddBodyEncodingColumn` adds the
   column `claim()` writes, and its `down()` needs a driver with `DROP COLUMN`
   (SQLite has none, so its revert test asserts the `NotSupportedException`).
 - The migration table name is a constructor argument, resolved by

@@ -1,5 +1,21 @@
 # Upgrade guide
 
+## 3.1 → unreleased
+
+### MySQL and MariaDB: widen `body`
+
+```bash
+./yii migrate:up
+```
+
+`M261223000000WidenIdempotencyBody` changes `body` from `TEXT` to `LONGTEXT`. It
+does nothing on PostgreSQL and SQLite, nor on a column you already widened. The
+order against the code deploy does not matter.
+
+The type change rebuilds the table and blocks writes until it is done. Delete
+expired rows first (`DbIdempotencyStorage::deleteExpired()`), then run it at a
+quiet time.
+
 ## → unreleased (the `body_encoding` column)
 
 `DbIdempotencyStorage::claim()` writes a `body_encoding` column on every claim,

@@ -92,17 +92,20 @@ try {
 | `fingerprint` | `VARCHAR(64)` | — | SHA-256 hash |
 | `status_code` | `SMALLINT` | `0` | HTTP status code |
 | `headers` | `TEXT` | — | JSON response headers |
-| `body` | `TEXT` | — | Response body (base64 when `body_encoding` says so) |
+| `body` | `TEXT` (`LONGTEXT` on MySQL/MariaDB) | — | Response body (base64 when `body_encoding` says so) |
 | `body_encoding` | `VARCHAR(16)` | `'plain'` | `plain` or `base64` |
 | `expires_at` | `VARCHAR(30)` | — | Expiration datetime (UTC) |
 | `claimed` | `BOOLEAN` | `false` | In-progress flag |
 
 ### Migration
 
-Two migrations ship in `Rasuvaeff\Yii3IdempotencyDb\Migration`, and both are
-required: `M260611000000CreateIdempotencyKeysTable` creates the table and
+Three migrations ship in `Rasuvaeff\Yii3IdempotencyDb\Migration`, all required
+(the third acts on MySQL/MariaDB only): `M260611000000CreateIdempotencyKeysTable` creates the table and
 `M260822000000AddBodyEncodingColumn` adds `body_encoding` (written by every
-claim; its `down()` needs a driver with `DROP COLUMN`, which SQLite lacks).
+claim; its `down()` needs a driver with `DROP COLUMN`, which SQLite lacks);
+`M261223000000WidenIdempotencyBody` widens `body` to `LONGTEXT` — without it a
+response over 65,535 bytes is not stored and a retry after the claim TTL runs
+the handler again.
 
 Class is namespaced since 2.0 — register with
 `MigrationService::setSourceNamespaces()` (`['Rasuvaeff\Yii3IdempotencyDb\Migration']`),

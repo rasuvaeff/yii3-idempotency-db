@@ -7,6 +7,7 @@ namespace Rasuvaeff\Yii3IdempotencyDb\Tests;
 use Rasuvaeff\Yii3IdempotencyDb\IdempotencyKeysTableName;
 use Rasuvaeff\Yii3IdempotencyDb\Migration\M260611000000CreateIdempotencyKeysTable;
 use Rasuvaeff\Yii3IdempotencyDb\Migration\M260822000000AddBodyEncodingColumn;
+use Rasuvaeff\Yii3IdempotencyDb\Migration\M261223000000WidenIdempotencyBody;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Expect;
@@ -32,6 +33,7 @@ use Yiisoft\Test\Support\SimpleCache\MemorySimpleCache;
 #[Test]
 #[Covers(M260611000000CreateIdempotencyKeysTable::class)]
 #[Covers(M260822000000AddBodyEncodingColumn::class)]
+#[Covers(M261223000000WidenIdempotencyBody::class)]
 final class MigrationTableNameTest
 {
     private ConnectionInterface $db;
@@ -162,6 +164,18 @@ final class MigrationTableNameTest
         Expect::exception(NotSupportedException::class);
 
         $migration->down($builder);
+    }
+
+    public function widenBodyMigrationLeavesOtherDriversAlone(): void
+    {
+        $this->make(new SimpleContainer([]))->up($this->builder());
+        $migration = new M261223000000WidenIdempotencyBody();
+
+        // yiisoft/db-sqlite cannot alter a column, so an attempt would throw
+        $migration->up($this->builder());
+        $migration->down($this->builder());
+
+        Assert::same($this->db->getTableSchema('idempotency_keys', true)?->getColumn('body')?->getDbType(), 'text');
     }
 
     public function indexNamesFollowTheTableName(): void
