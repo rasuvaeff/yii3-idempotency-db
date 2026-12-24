@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3IdempotencyDb;
 
-use Rasuvaeff\Yii3Idempotency\IdempotencyFingerprint;
-use Rasuvaeff\Yii3Idempotency\IdempotencyKey;
-use Rasuvaeff\Yii3Idempotency\IdempotencyRecord;
-use Rasuvaeff\Yii3Idempotency\IdempotencyResponse;
+use Rasuvaeff\Idempotency\IdempotencyFingerprint;
+use Rasuvaeff\Idempotency\IdempotencyKey;
+use Rasuvaeff\Idempotency\IdempotencyRecord;
+use Rasuvaeff\Idempotency\IdempotencyResponse;
 use Rasuvaeff\Yii3IdempotencyDb\Exception\InvalidRecordRowException;
 
 /**

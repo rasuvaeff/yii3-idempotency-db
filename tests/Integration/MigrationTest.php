@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3IdempotencyDb\Tests\Integration;
 
 use Psr\Clock\ClockInterface;
-use Rasuvaeff\Yii3Idempotency\IdempotencyFingerprint;
-use Rasuvaeff\Yii3Idempotency\IdempotencyKey;
+use Rasuvaeff\Idempotency\IdempotencyFingerprint;
+use Rasuvaeff\Idempotency\IdempotencyKey;
 use Rasuvaeff\Yii3IdempotencyDb\DbIdempotencyStorage;
 use Rasuvaeff\Yii3IdempotencyDb\IdempotencyKeysTableName;
 use Rasuvaeff\Yii3IdempotencyDb\Migration\M260611000000CreateIdempotencyKeysTable;
@@ -116,7 +116,7 @@ final class MigrationTest
 
         $claimed = $storage->claim(key: $key, fingerprint: $fingerprint);
 
-        Assert::true($claimed);
+        Assert::notNull($claimed);
     }
 
     /**

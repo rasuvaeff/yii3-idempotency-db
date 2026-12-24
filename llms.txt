@@ -8,7 +8,7 @@ composer require rasuvaeff/yii3-idempotency-db
 
 ## Rules
 
-- `DbIdempotencyStorage` implements `IdempotencyStorage` from `rasuvaeff/yii3-idempotency`,
+- `DbIdempotencyStorage` implements `IdempotencyStorage` from `rasuvaeff/idempotency` (^0.1),
   plus the `ClaimedFingerprintProvider` (in-flight 422 vs 409) and
   `ClaimedDeadlineProvider` (`Retry-After` on the in-flight 409) capabilities.
 - Atomic claim via `INSERT` with unique PK on `key` column; claim rows carry a
@@ -51,17 +51,17 @@ $storage = new DbIdempotencyStorage(
     gcDivisor: 1000,            // optional, in-band expired-row sweep; 0 disables
 );
 
-// Atomic claim — true if claimed, false if the key is already taken
-$storage->claim($key, $fingerprint): bool;
+// Atomic claim — an IdempotencyClaim (token = the deadline it wrote), null if the key is taken
+$storage->claim($key, $fingerprint): ?IdempotencyClaim;
 
-// Store completed response record (upserts the claimed row)
-$storage->store($record): void;
+// Store the completed response into that claim; false = the claim was taken over, nothing written
+$storage->store($claim, $record): bool;
 
 // Load existing record; null if missing, expired, or claim still in flight
 $storage->load($key): ?IdempotencyRecord;
 
-// Release claim on handler error (deletes only this instance's own claim row)
-$storage->release($key): void;
+// Release that claim on handler error; false = it is no longer there
+$storage->release($claim): bool;
 
 // Bulk-delete all expired rows; returns number of deleted rows
 $storage->deleteExpired(): int;

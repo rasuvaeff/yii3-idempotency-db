@@ -24,9 +24,10 @@
     "require": {
         "php": "8.3 - 8.5",
         "psr/clock": "^1.0",
-        "rasuvaeff/yii3-idempotency": "^2.3.3",
         "yiisoft/db": "^2.0",
-        "yiisoft/db-migration": "^2.1"
+        "yiisoft/db-migration": "^2.1",
+        "rasuvaeff/idempotency": "^0.1",
+        "rasuvaeff/yii3-idempotency": "^3.0"
     },
     "require-dev": {
         "ergebnis/composer-normalize": "^2.51",
@@ -84,7 +85,7 @@
     },
     "extra": {
         "branch-alias": {
-            "dev-master": "3.2.x-dev"
+            "dev-master": "4.0.x-dev"
         },
         "config-plugin": {
             "di": "di.php",

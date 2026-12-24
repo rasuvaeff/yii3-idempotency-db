@@ -8,7 +8,7 @@
 [Русская версия](README.ru.md)
 
 Database-backed idempotency storage for Yii3 APIs. Implements
-`IdempotencyStorage` from `rasuvaeff/yii3-idempotency` with atomic claim
+`IdempotencyStorage` from `rasuvaeff/idempotency` with atomic claim
 via `INSERT` (unique PK), response replay, and TTL-based expiration.
 
 > Using an AI coding assistant? [llms.txt](llms.txt) contains a compact API reference
@@ -17,7 +17,7 @@ via `INSERT` (unique PK), response replay, and TTL-based expiration.
 ## Requirements
 
 - PHP 8.3+
-- `rasuvaeff/yii3-idempotency` ^2.3.3
+- `rasuvaeff/idempotency` ^0.1 and `rasuvaeff/yii3-idempotency` ^3.0 (the middleware and its Yii3 wiring)
 - `yiisoft/db` ^2.0
 - `yiisoft/db-migration` ^2.0
 - `psr/clock` ^1.0
@@ -34,8 +34,8 @@ composer require rasuvaeff/yii3-idempotency-db
 
 ```php
 use Rasuvaeff\Yii3IdempotencyDb\DbIdempotencyStorage;
-use Rasuvaeff\Yii3Idempotency\HeaderIdempotencyKeyExtractor;
-use Rasuvaeff\Yii3Idempotency\IdempotencyMiddleware;
+use Rasuvaeff\Idempotency\HeaderIdempotencyKeyExtractor;
+use Rasuvaeff\Idempotency\IdempotencyMiddleware;
 
 $storage = new DbIdempotencyStorage(
     db: $connection,           // yiisoft/db ConnectionInterface
@@ -160,13 +160,14 @@ DI wiring binds `IdempotencyStorage::class` to `DbIdempotencyStorage`.
 
 1. **Claim**: `INSERT` with unique PK on `key` and `expires_at = now + claimTtlSeconds`.
    If the insert succeeds, the key is claimed atomically. A duplicate key raises a DB
-   integrity error, which `claim()` converts to `false`; any other DB error propagates.
+   integrity error, which `claim()` converts to `null`; any other DB error propagates.
+   A successful claim returns an `IdempotencyClaim` carrying the deadline it wrote.
 2. **Store**: After the handler completes, the response is written only into the
-   claim this instance owns: a conditional `UPDATE` matching the key, `claimed = 1`
-   and the exact `expires_at` this instance's claim wrote. If that row is gone — a
+   claim it is handed: a conditional `UPDATE` matching the key, `claimed = 1`
+   and the exact `expires_at` the claim carries. If that row is gone — a
    takeover deleted it after the deadline passed — the record is inserted only when
    the key is absent; losing the duplicate-key race to a competitor's newer claim
-   leaves their row untouched. `claimed` ends at `0` and `expires_at` becomes the
+   leaves their row untouched and `store()` answers `false`. `claimed` ends at `0` and `expires_at` becomes the
    record TTL deadline.
 3. **Load**: On a subsequent request with the same key, `load()` reads the row.
    An active claim (`claimed = 1`, deadline not reached) returns `null` without
@@ -198,8 +199,8 @@ predicate, but the two kinds differ:
 | Operation | Condition |
 |---|---|
 | Expiration cleanup (`load()`, stale-claim reclaim) | The `claimed` flag the caller read plus `expires_at <= now` — the row must still be the expired one it judged |
-| Claim release (`release()`) | The **exact** `expires_at` this instance's own `claim()` wrote — the ownership token; a takeover necessarily wrote a later one |
-| Response store (`store()`) | The same exact-deadline token on the `UPDATE`; the fallback INSERT only into an absent key. An `UPDATE` that throws keeps the token, so a retried `store()` still finishes the claim row |
+| Claim release (`release()`) | The **exact** `expires_at` the claim carries — the ownership token `claim()` returned; a takeover necessarily wrote a later one |
+| Response store (`store()`) | The same exact-deadline token on the `UPDATE`; the fallback INSERT only into an absent key. The token lives in the claim object, not in the storage, so a retried `store()` still finishes the claim row and one storage object can serve concurrent requests |
 
 An unconditional `DELETE WHERE key = :k` cannot tell the row the caller judged
 from a fresh one a competitor created in between, so at the TTL boundary two
