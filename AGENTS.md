@@ -5,7 +5,7 @@ Guidance for AI agents working on this package. Read before changing code.
 ## What this is
 
 Database-backed idempotency storage for Yii3 APIs. Implements
-`IdempotencyStorage` from `rasuvaeff/yii3-idempotency` core. Stores idempotency
+`IdempotencyStorage` from the `rasuvaeff/idempotency` core (^0.1). Stores idempotency
 records in a database table with atomic claim via `INSERT` (unique PK on `key`),
 response replay through row mapping, and TTL-based expiration checked on `load()`.
 A migration for `yiisoft/db-migration` ships in `src/Migration/`.
@@ -13,8 +13,8 @@ A migration for `yiisoft/db-migration` ships in `src/Migration/`.
 Namespace: `Rasuvaeff\Yii3IdempotencyDb`.
 Public API: `DbIdempotencyStorage`, `Exception\InvalidRecordRowException`, and the
 three migrations in `Migration\`.
-`RecordRowMapper` and `ClaimDeadlines` are `@internal` (row → `IdempotencyRecord`
-mapping and the per-instance claim-ownership map, both unit-tested directly).
+`RecordRowMapper` is `@internal` (row → `IdempotencyRecord` mapping, unit-tested
+directly).
 
 ## Golden rules
 
@@ -75,7 +75,7 @@ make release-check
 - Identifier patterns are anchored with `\z`, not `$`.
 - DB adapter is durable storage only — claim atomicity, response replay, TTL
   expiration, and conflict detection are guaranteed by the core middleware contract.
-- `claim()` uses `INSERT` with unique PK for atomicity. Returns `false` ONLY on
+- `claim()` uses `INSERT` with unique PK for atomicity. Returns `null` ONLY on
   duplicate key (`IntegrityException`); any other DB error propagates — a DB
   outage must not look like an idempotency conflict.
 - Claim rows carry `expires_at = now + claimTtlSeconds` (in-flight deadline).
@@ -92,26 +92,31 @@ make release-check
   claim, parsed by `RecordRowMapper::expiresAt()`. The middleware turns the
   remaining seconds into the in-flight 409's `Retry-After`. Same read-only
   rule as `claimedFingerprint()`.
-- `store()` upserts the row with the full response data and sets `claimed = 0`.
+- `store()` writes the full response data into the claim row and sets `claimed = 0`.
 - `load()` checks TTL; expired records are deleted and `null` is returned.
 - **Every delete except `deleteExpired()` is conditional.** A delete matches the
   `claimed` flag the caller read plus `expires_at <= now`; `release()` matches the
-  exact `expires_at` its own `claim()` wrote (remembered in `ClaimDeadlines`).
+  exact `expires_at` the `IdempotencyClaim` carries.
   An unconditional `DELETE WHERE key = :k` cannot tell the row the caller judged
   from a fresh one a competitor created in between — that is how the TTL boundary
   used to allow two handlers to run. Never widen these conditions.
 - **`store()` is fenced by the same ownership token.** The response write is a
   conditional `UPDATE` matching `key` + `claimed = 1` + the exact claim deadline;
   when nothing matches (a takeover deleted the stale row), the record goes in as
-  a plain INSERT that loses the duplicate-key race to any newer row silently.
-  An unconditional upsert here let the slow original handler overwrite the
-  replacement claim after a takeover — both responses delivered. Reading and
-  spending the token is one `ClaimDeadlines::forget()` call; never replace the
-  fence with an upsert. A fenced `UPDATE` that throws puts the deadline back
-  (`remember()`) before rethrowing: nothing was written, and the core retries a
-  failed `store()` once after a successful handler (yii3-idempotency#46) — a
-  spent token would send that retry to an INSERT that loses to our own claim
-  row and stores nothing (#37).
+  a plain INSERT, and losing the duplicate-key race to any newer row answers
+  `false`. An unconditional upsert here let the slow original handler overwrite
+  the replacement claim after a takeover. Never replace the fence with an
+  upsert.
+- **The token travels in `IdempotencyClaim`, the storage keeps nothing.** 3.x
+  remembered "my deadline" per key inside the storage object: one object
+  serving two requests under one key (Swoole, ReactPHP, fibers) had the second
+  claim replace the first one's token, and the late handler then overwrote the
+  claim that took over. Never bring a key-to-token map back. A `store()` that
+  is retried after a failed write (yii3-idempotency#46, #37) simply presents
+  the same claim again.
+- **The token is the deadline, by design.** A takeover happens only after the
+  deadline passed and `claimTtlSeconds >= 1`, so the new owner writes a later
+  `expires_at`; no extra column is needed and the schema did not change in 4.0.
 - **A body that is not valid UTF-8, or holds a NUL byte, is base64-encoded** and
   the row's `body_encoding` says so; a `text` column cannot hold those bytes
   (PostgreSQL rejects them) and failing in `store()` fails a request whose side
@@ -139,8 +144,9 @@ make release-check
 - All timestamps are formatted/parsed in UTC (`Y-m-d H:i:s`) — never rely on the
   PHP default timezone.
 - `deleteExpired()` is the bulk GC entry point (uses the `expires_at` index).
-- `release()` deletes the claim row this instance took (used on handler error to
-  unclaim); it is a no-op against a finished record or a claim someone else owns.
+- `release()` deletes the claim row it is handed (used on handler error to
+  unclaim); it answers `false` and changes nothing against a finished record or
+  a claim someone else owns.
 - Row → `IdempotencyRecord` mapping lives in `RecordRowMapper` (pure, unit-tested).
 - `M261223000000WidenIdempotencyBody` acts on the MySQL driver only: `TEXT` ends at
   65,535 bytes there, and an unstored response means a second handler run after

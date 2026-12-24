@@ -1,5 +1,20 @@
 # Upgrade guide
 
+## 3.x → 4.0
+
+1. Raise the family in one update: `rasuvaeff/yii3-idempotency` `^3.0` and
+   `rasuvaeff/yii3-idempotency-db` `^4.0`.
+2. Replace `Rasuvaeff\Yii3Idempotency\*` with `Rasuvaeff\Idempotency\*` in
+   application code, configuration and tests. `Rasuvaeff\Yii3IdempotencyDb\*`
+   keeps its name. There are no class aliases.
+
+No schema change and no data migration: apply the migrations up to 3.2 first if
+you have not; 4.0 adds none.
+
+If you call `DbIdempotencyStorage` directly: `claim()` returns an
+`IdempotencyClaim` or `null`; pass that object to `store()` and `release()`,
+which return `bool`.
+
 ## 3.1 → 3.2
 
 ### MySQL and MariaDB: widen `body`

@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3IdempotencyDb\Tests\Integration;
 
 use Psr\Clock\ClockInterface;
-use Rasuvaeff\Yii3Idempotency\IdempotencyFingerprint;
-use Rasuvaeff\Yii3Idempotency\IdempotencyKey;
-use Rasuvaeff\Yii3Idempotency\IdempotencyRecord;
-use Rasuvaeff\Yii3Idempotency\IdempotencyResponse;
+use Rasuvaeff\Idempotency\IdempotencyFingerprint;
+use Rasuvaeff\Idempotency\IdempotencyKey;
+use Rasuvaeff\Idempotency\IdempotencyRecord;
+use Rasuvaeff\Idempotency\IdempotencyResponse;
 use Rasuvaeff\Yii3IdempotencyDb\DbIdempotencyStorage;
 use Rasuvaeff\Yii3IdempotencyDb\Migration\M260611000000CreateIdempotencyKeysTable;
 use Rasuvaeff\Yii3IdempotencyDb\Migration\M260822000000AddBodyEncodingColumn;
@@ -81,9 +81,9 @@ final class CrossDatabaseMigrationTest
             $key = new IdempotencyKey(value: 'cross-db-key');
             $fingerprint = new IdempotencyFingerprint(hash: 'cross-db-hash');
 
-            Assert::true($storage->claim(key: $key, fingerprint: $fingerprint));
+            Assert::notNull($claim = $storage->claim(key: $key, fingerprint: $fingerprint));
 
-            $storage->store(record: IdempotencyRecord::restore(
+            $stored = $storage->store(claim: $claim, record: IdempotencyRecord::restore(
                 key: $key,
                 fingerprint: $fingerprint,
                 response: new IdempotencyResponse(
@@ -98,6 +98,45 @@ final class CrossDatabaseMigrationTest
 
             Assert::notNull($loaded);
             Assert::same($loaded->response->statusCode, 303);
+            Assert::true($stored);
+
+            // the ownership token is the claim deadline, compared by the
+            // engine: a claim that was replaced writes and releases nothing,
+            // through one storage object as well as through two
+            $fenced = new IdempotencyKey(value: 'cross-db-fenced');
+            $late = $storage->claim(key: $fenced, fingerprint: $fingerprint);
+            Assert::notNull($late);
+            $db->createCommand()->delete('idempotency_keys', ['key' => 'cross-db-fenced'])->execute();
+            $later = new DbIdempotencyStorage(
+                db: $db,
+                clock: new readonly class ($now->modify('+5 seconds')) implements ClockInterface {
+                    public function __construct(
+                        private \DateTimeImmutable $now,
+                    ) {}
+
+                    #[\Override]
+                    public function now(): \DateTimeImmutable
+                    {
+                        return $this->now;
+                    }
+                },
+                gcDivisor: 0,
+            );
+            $owner = $later->claim(key: $fenced, fingerprint: $fingerprint);
+            Assert::notNull($owner);
+            $record = IdempotencyRecord::restore(
+                key: $fenced,
+                fingerprint: $fingerprint,
+                response: new IdempotencyResponse(statusCode: 200, headers: [], body: 'owner'),
+                expiresAt: $now->modify('+3600 seconds'),
+            );
+
+            Assert::false($storage->store(claim: $late, record: $record));
+            Assert::false($storage->release(claim: $late));
+            Assert::null($storage->load(key: $fenced));
+            Assert::true($storage->store(claim: $owner, record: $record));
+            Assert::same($storage->load(key: $fenced)?->response->body, 'owner');
+            Assert::false($storage->release(claim: $owner));
             Assert::same($loaded->response->headers, ['Location' => ['/guestbook?page=3']]);
             Assert::same($loaded->response->body, '{"ok":true}');
 
@@ -105,8 +144,8 @@ final class CrossDatabaseMigrationTest
             // it longer still (#44)
             $longBody = str_repeat("\xff", 70_000);
             $longKey = new IdempotencyKey(value: 'cross-db-long');
-            Assert::true($storage->claim(key: $longKey, fingerprint: $fingerprint));
-            $storage->store(record: IdempotencyRecord::restore(
+            Assert::notNull($claimLongKey = $storage->claim(key: $longKey, fingerprint: $fingerprint));
+            $storage->store(claim: $claimLongKey, record: IdempotencyRecord::restore(
                 key: $longKey,
                 fingerprint: $fingerprint,
                 response: new IdempotencyResponse(statusCode: 200, headers: [], body: $longBody),

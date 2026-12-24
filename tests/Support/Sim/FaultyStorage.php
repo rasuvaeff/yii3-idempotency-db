@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3IdempotencyDb\Tests\Support\Sim;
 
+use Rasuvaeff\Idempotency\ClaimedDeadlineProvider;
+use Rasuvaeff\Idempotency\ClaimedFingerprintProvider;
+use Rasuvaeff\Idempotency\IdempotencyClaim;
+use Rasuvaeff\Idempotency\IdempotencyFingerprint;
+use Rasuvaeff\Idempotency\IdempotencyKey;
+use Rasuvaeff\Idempotency\IdempotencyRecord;
+use Rasuvaeff\Idempotency\IdempotencyStorage;
 use Rasuvaeff\PropertyTesting\Sim\Faults;
-use Rasuvaeff\Yii3Idempotency\ClaimedDeadlineProvider;
-use Rasuvaeff\Yii3Idempotency\ClaimedFingerprintProvider;
-use Rasuvaeff\Yii3Idempotency\IdempotencyFingerprint;
-use Rasuvaeff\Yii3Idempotency\IdempotencyKey;
-use Rasuvaeff\Yii3Idempotency\IdempotencyRecord;
-use Rasuvaeff\Yii3Idempotency\IdempotencyStorage;
 use Rasuvaeff\Yii3IdempotencyDb\DbIdempotencyStorage;
 
 /**
@@ -31,25 +32,21 @@ final readonly class FaultyStorage implements IdempotencyStorage, ClaimedFingerp
     }
 
     #[\Override]
-    public function claim(IdempotencyKey $key, IdempotencyFingerprint $fingerprint): bool
+    public function claim(IdempotencyKey $key, IdempotencyFingerprint $fingerprint): ?IdempotencyClaim
     {
-        return $this->faults->around('claim', fn(): bool => $this->inner->claim($key, $fingerprint));
+        return $this->faults->around('claim', fn(): ?IdempotencyClaim => $this->inner->claim($key, $fingerprint));
     }
 
     #[\Override]
-    public function store(IdempotencyRecord $record): void
+    public function store(IdempotencyClaim $claim, IdempotencyRecord $record): bool
     {
-        $this->faults->around('store', function () use ($record): void {
-            $this->inner->store($record);
-        });
+        return $this->faults->around('store', fn(): bool => $this->inner->store($claim, $record));
     }
 
     #[\Override]
-    public function release(IdempotencyKey $key): void
+    public function release(IdempotencyClaim $claim): bool
     {
-        $this->faults->around('release', function () use ($key): void {
-            $this->inner->release($key);
-        });
+        return $this->faults->around('release', fn(): bool => $this->inner->release($claim));
     }
 
     #[\Override]

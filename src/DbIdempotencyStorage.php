@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3IdempotencyDb;
 
 use Psr\Clock\ClockInterface;
-use Rasuvaeff\Yii3Idempotency\ClaimedDeadlineProvider;
-use Rasuvaeff\Yii3Idempotency\ClaimedFingerprintProvider;
-use Rasuvaeff\Yii3Idempotency\IdempotencyFingerprint;
-use Rasuvaeff\Yii3Idempotency\IdempotencyKey;
-use Rasuvaeff\Yii3Idempotency\IdempotencyRecord;
-use Rasuvaeff\Yii3Idempotency\IdempotencyStorage;
+use Rasuvaeff\Idempotency\ClaimedDeadlineProvider;
+use Rasuvaeff\Idempotency\ClaimedFingerprintProvider;
+use Rasuvaeff\Idempotency\IdempotencyClaim;
+use Rasuvaeff\Idempotency\IdempotencyFingerprint;
+use Rasuvaeff\Idempotency\IdempotencyKey;
+use Rasuvaeff\Idempotency\IdempotencyRecord;
+use Rasuvaeff\Idempotency\IdempotencyStorage;
 use Yiisoft\Db\Connection\ConnectionInterface;
 use Yiisoft\Db\Exception\Exception;
 use Yiisoft\Db\Exception\IntegrityException;
@@ -23,8 +24,6 @@ use Yiisoft\Db\Transaction\TransactionInterface;
 final readonly class DbIdempotencyStorage implements IdempotencyStorage, ClaimedFingerprintProvider, ClaimedDeadlineProvider
 {
     private string $table;
-
-    private ClaimDeadlines $claimDeadlines;
 
     private const int MIN_CLAIM_TTL_SECONDS = 1;
 
@@ -67,7 +66,6 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
         // validation lives in the value object, so the storage and the bundled
         // migration cannot disagree about what a valid table name is
         $this->table = (new IdempotencyKeysTableName($table))->value;
-        $this->claimDeadlines = new ClaimDeadlines();
     }
 
     #[\Override]
@@ -144,8 +142,16 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
         return (new RecordRowMapper())->expiresAt(row: $row);
     }
 
+    /**
+     * The claim's token is the `expires_at` value this call wrote. A takeover
+     * happens only after that deadline has passed, and `claimTtlSeconds` is at
+     * least one second, so the new owner necessarily writes a later deadline:
+     * the pair (claimed, expires_at) identifies one claim and no other. The
+     * token travels in the returned claim — the storage keeps nothing, so one
+     * instance can serve any number of concurrent requests.
+     */
     #[\Override]
-    public function claim(IdempotencyKey $key, IdempotencyFingerprint $fingerprint): bool
+    public function claim(IdempotencyKey $key, IdempotencyFingerprint $fingerprint): ?IdempotencyClaim
     {
         $deadline = $this->formatDateTime($this->clock->now()->modify("+{$this->claimTtlSeconds} seconds"));
 
@@ -166,59 +172,44 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
         } catch (IntegrityException) {
             // The unique PK on `key` is the atomicity: a duplicate means the
             // claim was taken (or the response already stored) by someone else.
-            return false;
+            return null;
         }
 
-        $this->claimDeadlines->remember($key->value, $deadline);
         $this->sweepAfterClaim();
 
-        return true;
+        return new IdempotencyClaim(key: $key, fingerprint: $fingerprint, token: $deadline);
     }
 
     /**
-     * Writes the response only into the claim this instance owns.
+     * Writes the response only into the claim it is handed.
      *
      * An unconditional upsert has no ownership predicate: after a takeover (the
      * claim deadline passed, a competitor deleted the stale row and claimed
      * fresh), the original handler's late store would overwrite the
      * replacement claim with a response its owner never wrote — and both
-     * responses end up delivered, which is the duplication this package
+     * responses end up recorded, which is the duplication this package
      * exists to prevent. The update therefore matches `claimed = 1` and the
-     * exact `expires_at` this instance's `claim()` wrote — the same ownership
-     * token {@see self::release()} deletes by.
+     * exact `expires_at` the claim carries — the same token
+     * {@see self::release()} deletes by.
      *
-     * When nothing matches, the claim row is gone (a takeover, or GC swept it)
-     * or was never this instance's. The finished record is then written only
-     * into an absent key: the INSERT either lands on the now-free key or loses
-     * the duplicate-key race to a competitor's newer claim — which is left in
-     * place untouched.
+     * When nothing matches, the claim row is gone (a takeover, or GC swept
+     * it). The finished record is then written only into an absent key: the
+     * INSERT either lands on the now-free key or loses the duplicate-key race
+     * to a competitor's newer claim or record — which is left untouched, and
+     * the answer is false.
      */
     #[\Override]
-    public function store(IdempotencyRecord $record): void
+    public function store(IdempotencyClaim $claim, IdempotencyRecord $record): bool
     {
+        if (!$claim->covers($record)) {
+            throw new \InvalidArgumentException('Idempotency record does not belong to the claim');
+        }
+
         $headers = json_encode(value: $record->response->headers, flags: JSON_THROW_ON_ERROR);
         [$body, $encoding] = $this->encodeBody($record->response->body);
 
-        // Reading and spending the token is one operation: a store that ran
-        // twice must not fence twice.
-        $deadline = $this->claimDeadlines->forget(key: $record->key->value);
-
-        if ($deadline !== null) {
-            try {
-                $affected = $this->fencedUpdate(record: $record, headers: $headers, body: $body, encoding: $encoding, deadline: $deadline);
-            } catch (\Throwable $failure) {
-                // Nothing was written, so the token is not spent: a retry of
-                // this store() must still take the fenced path, not fall
-                // through to an INSERT that loses to our own claim row.
-                $this->claimDeadlines->remember(key: $record->key->value, deadline: $deadline);
-
-                throw $failure;
-            }
-
-            // Our claim row took the response; the token is already spent.
-            if ($affected > 0) {
-                return;
-            }
+        if ($this->fencedUpdate(record: $record, headers: $headers, body: $body, encoding: $encoding, deadline: $claim->token) > 0) {
+            return true;
         }
 
         try {
@@ -236,37 +227,33 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
                 ],
             )->execute();
         } catch (IntegrityException) {
-            // The claim row is gone (a takeover deleted it after the deadline
-            // passed) and a competitor's newer claim — or their stored record —
-            // owns the key now. Overwriting it is exactly what this fence
-            // exists to prevent.
+            // A competitor's newer claim — or their stored record — owns the
+            // key now. Overwriting it is exactly what this fence exists to
+            // prevent.
+            return false;
         }
+
+        return true;
     }
 
+    /**
+     * Deletes only the claim it is handed, and only while it is still that
+     * claim: a late release from a previous owner carries an earlier deadline
+     * and matches nothing — deleting whatever claim happens to sit under the
+     * key is how a competitor's fresh claim used to disappear.
+     */
     #[\Override]
-    public function release(IdempotencyKey $key): void
+    public function release(IdempotencyClaim $claim): bool
     {
-        $deadline = $this->claimDeadlines->forget($key->value);
-
-        // Only this instance's own claim, and only while it is still that claim.
-        // `expires_at` is the ownership token: a takeover happens only after the
-        // original deadline has passed and `claimTtlSeconds` is at least one
-        // second, so the new owner necessarily wrote a later deadline and a late
-        // release from the previous owner matches nothing. A release for a claim
-        // this instance never took owns nothing to release, so it deletes
-        // nothing — deleting whatever claim happens to sit under the key is how
-        // a competitor's fresh claim used to disappear.
-        if ($deadline !== null) {
-            $this->db->createCommand()->delete(
-                table: $this->table,
-                condition: [
-                    'and',
-                    ['key' => $key->value],
-                    ['claimed' => true],
-                    ['expires_at' => $deadline],
-                ],
-            )->execute();
-        }
+        return $this->db->createCommand()->delete(
+            table: $this->table,
+            condition: [
+                'and',
+                ['key' => $claim->key->value],
+                ['claimed' => true],
+                ['expires_at' => $claim->token],
+            ],
+        )->execute() > 0;
     }
 
     public function deleteExpired(): int

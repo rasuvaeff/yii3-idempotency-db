@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3IdempotencyDb\Tests\Integration;
 
 use Psr\Clock\ClockInterface;
-use Rasuvaeff\Yii3Idempotency\IdempotencyFingerprint;
-use Rasuvaeff\Yii3Idempotency\IdempotencyKey;
-use Rasuvaeff\Yii3Idempotency\IdempotencyRecord;
-use Rasuvaeff\Yii3Idempotency\IdempotencyResponse;
+use Rasuvaeff\Idempotency\IdempotencyClaim;
+use Rasuvaeff\Idempotency\IdempotencyFingerprint;
+use Rasuvaeff\Idempotency\IdempotencyKey;
+use Rasuvaeff\Idempotency\IdempotencyRecord;
+use Rasuvaeff\Idempotency\IdempotencyResponse;
 use Rasuvaeff\Yii3IdempotencyDb\DbIdempotencyStorage;
 use Rasuvaeff\Yii3IdempotencyDb\Exception\InvalidRecordRowException;
 use Testo\Assert;
@@ -96,7 +97,7 @@ final class SqliteIntegrationTest
 
         $result = $storage->claim(key: $key, fingerprint: $fingerprint);
 
-        Assert::true($result);
+        Assert::notNull($result);
 
         $row = $this->fetchRow('order-123');
         Assert::notNull($row);
@@ -114,8 +115,8 @@ final class SqliteIntegrationTest
         $first = $storage->claim(key: $key, fingerprint: $fingerprint);
         $second = $storage->claim(key: $key, fingerprint: $fingerprint);
 
-        Assert::true($first);
-        Assert::false($second);
+        Assert::notNull($first);
+        Assert::null($second);
     }
 
     public function storeUpdatesRecord(): void
@@ -125,7 +126,7 @@ final class SqliteIntegrationTest
         $key = new IdempotencyKey(value: 'order-123');
         $fingerprint = new IdempotencyFingerprint(hash: 'abc123');
 
-        $storage->claim(key: $key, fingerprint: $fingerprint);
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
 
         $record = IdempotencyRecord::restore(
             key: $key,
@@ -138,7 +139,7 @@ final class SqliteIntegrationTest
             expiresAt: $this->now->modify('+3600 seconds'),
         );
 
-        $storage->store(record: $record);
+        $storage->store(claim: $claim, record: $record);
 
         $row = $this->fetchRow('order-123');
         Assert::notNull($row);
@@ -153,8 +154,8 @@ final class SqliteIntegrationTest
 
         $keyA = new IdempotencyKey(value: 'multi-a');
         $fingerprintA = new IdempotencyFingerprint(hash: 'fp-a');
-        $storage->claim(key: $keyA, fingerprint: $fingerprintA);
-        $storage->store(record: IdempotencyRecord::restore(
+        $claimKeyA = $storage->claim(key: $keyA, fingerprint: $fingerprintA);
+        $storage->store(claim: $claimKeyA, record: IdempotencyRecord::restore(
             key: $keyA,
             fingerprint: $fingerprintA,
             response: new IdempotencyResponse(statusCode: 200, headers: [], body: 'body-a'),
@@ -163,8 +164,8 @@ final class SqliteIntegrationTest
 
         $keyB = new IdempotencyKey(value: 'multi-b');
         $fingerprintB = new IdempotencyFingerprint(hash: 'fp-b');
-        $storage->claim(key: $keyB, fingerprint: $fingerprintB);
-        $storage->store(record: IdempotencyRecord::restore(
+        $claimKeyB = $storage->claim(key: $keyB, fingerprint: $fingerprintB);
+        $storage->store(claim: $claimKeyB, record: IdempotencyRecord::restore(
             key: $keyB,
             fingerprint: $fingerprintB,
             response: new IdempotencyResponse(statusCode: 201, headers: [], body: 'body-b'),
@@ -185,7 +186,7 @@ final class SqliteIntegrationTest
         $key = new IdempotencyKey(value: 'order-456');
         $fingerprint = new IdempotencyFingerprint(hash: 'def456');
 
-        $storage->claim(key: $key, fingerprint: $fingerprint);
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
 
         $record = IdempotencyRecord::restore(
             key: $key,
@@ -198,7 +199,7 @@ final class SqliteIntegrationTest
             expiresAt: $this->now->modify('+3600 seconds'),
         );
 
-        $storage->store(record: $record);
+        $storage->store(claim: $claim, record: $record);
 
         $loaded = $storage->load(key: $key);
 
@@ -217,7 +218,7 @@ final class SqliteIntegrationTest
         $key = new IdempotencyKey(value: 'expired-key');
         $fingerprint = new IdempotencyFingerprint(hash: 'expired-hash');
 
-        $storage->claim(key: $key, fingerprint: $fingerprint);
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
 
         $record = IdempotencyRecord::restore(
             key: $key,
@@ -230,7 +231,7 @@ final class SqliteIntegrationTest
             expiresAt: $this->now->modify('-1 second'),
         );
 
-        $storage->store(record: $record);
+        $storage->store(claim: $claim, record: $record);
 
         $this->now = $this->now->modify('+2 seconds');
 
@@ -247,8 +248,8 @@ final class SqliteIntegrationTest
         $key = new IdempotencyKey(value: 'to-release');
         $fingerprint = new IdempotencyFingerprint(hash: 'release-hash');
 
-        $storage->claim(key: $key, fingerprint: $fingerprint);
-        $storage->release(key: $key);
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
+        $storage->release(claim: $claim);
 
         $row = $this->fetchRow('to-release');
         Assert::null($row);
@@ -259,12 +260,12 @@ final class SqliteIntegrationTest
         $storage = $this->createStorage();
 
         $keyA = new IdempotencyKey(value: 'release-a');
-        $storage->claim(key: $keyA, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
+        $claimKeyA = $storage->claim(key: $keyA, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
 
         $keyB = new IdempotencyKey(value: 'release-b');
         $storage->claim(key: $keyB, fingerprint: new IdempotencyFingerprint(hash: 'h2'));
 
-        $storage->release(key: $keyA);
+        $storage->release(claim: $claimKeyA);
 
         Assert::null($this->fetchRow('release-a'));
         Assert::notNull($this->fetchRow('release-b'));
@@ -274,9 +275,11 @@ final class SqliteIntegrationTest
     {
         $storage = $this->createStorage();
 
-        $storage->release(key: new IdempotencyKey(value: 'never-existed'));
-
-        Assert::true(actual: true);
+        Assert::false($storage->release(claim: new IdempotencyClaim(
+            key: new IdempotencyKey(value: 'never-existed'),
+            fingerprint: new IdempotencyFingerprint(hash: 'h1'),
+            token: '2026-06-11 13:00:00',
+        )));
     }
 
     public function usesCustomTableName(): void
@@ -305,7 +308,7 @@ final class SqliteIntegrationTest
 
         $result = $storage->claim(key: $key, fingerprint: $fingerprint);
 
-        Assert::true($result);
+        Assert::notNull($result);
     }
 
     public function fullClaimStoreLoadCycle(): void
@@ -316,7 +319,7 @@ final class SqliteIntegrationTest
         $fingerprint = new IdempotencyFingerprint(hash: 'cycle-hash');
 
         $claimed = $storage->claim(key: $key, fingerprint: $fingerprint);
-        Assert::true($claimed);
+        Assert::notNull($claimed);
 
         $record = IdempotencyRecord::restore(
             key: $key,
@@ -329,7 +332,7 @@ final class SqliteIntegrationTest
             expiresAt: $this->now->modify('+3600 seconds'),
         );
 
-        $storage->store(record: $record);
+        $storage->store(claim: $claimed, record: $record);
 
         $loaded = $storage->load(key: $key);
 
@@ -355,8 +358,8 @@ final class SqliteIntegrationTest
         $key = new IdempotencyKey(value: 'prg-303');
         $fingerprint = new IdempotencyFingerprint(hash: 'h1');
 
-        $storage->claim(key: $key, fingerprint: $fingerprint);
-        $storage->store(record: IdempotencyRecord::restore(
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
+        $storage->store(claim: $claim, record: IdempotencyRecord::restore(
             key: $key,
             fingerprint: $fingerprint,
             response: new IdempotencyResponse(
@@ -389,7 +392,7 @@ final class SqliteIntegrationTest
 
         Assert::null($storage->load(key: $key));
         Assert::notNull($this->fetchRow('in-flight'));
-        Assert::false($storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1')));
+        Assert::null($storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1')));
     }
 
     public function claimedFingerprintReturnsFingerprintOfActiveClaim(): void
@@ -427,8 +430,8 @@ final class SqliteIntegrationTest
 
         $key = new IdempotencyKey(value: 'finished');
         $fingerprint = new IdempotencyFingerprint(hash: 'h1');
-        $storage->claim(key: $key, fingerprint: $fingerprint);
-        $storage->store(record: IdempotencyRecord::restore(
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
+        $storage->store(claim: $claim, record: IdempotencyRecord::restore(
             key: $key,
             fingerprint: $fingerprint,
             response: new IdempotencyResponse(statusCode: 200, headers: [], body: ''),
@@ -443,8 +446,8 @@ final class SqliteIntegrationTest
         $storage = $this->createStorage();
 
         $key = new IdempotencyKey(value: 'released');
-        $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
-        $storage->release(key: $key);
+        $claim = $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
+        $storage->release(claim: $claim);
 
         Assert::null($storage->claimedFingerprint(key: $key));
     }
@@ -487,8 +490,8 @@ final class SqliteIntegrationTest
 
         $key = new IdempotencyKey(value: 'finished');
         $fingerprint = new IdempotencyFingerprint(hash: 'h1');
-        $storage->claim(key: $key, fingerprint: $fingerprint);
-        $storage->store(record: IdempotencyRecord::restore(
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
+        $storage->store(claim: $claim, record: IdempotencyRecord::restore(
             key: $key,
             fingerprint: $fingerprint,
             response: new IdempotencyResponse(statusCode: 200, headers: [], body: ''),
@@ -503,8 +506,8 @@ final class SqliteIntegrationTest
         $storage = $this->createStorage();
 
         $key = new IdempotencyKey(value: 'released');
-        $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
-        $storage->release(key: $key);
+        $claim = $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
+        $storage->release(claim: $claim);
 
         Assert::null($storage->claimedDeadline(key: $key));
     }
@@ -514,32 +517,32 @@ final class SqliteIntegrationTest
         $storage = $this->createStorage(claimTtlSeconds: 60);
 
         $key = new IdempotencyKey(value: 'stale-claim');
-        $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
+        $claim = $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
 
         $this->now = $this->now->modify('+61 seconds');
 
         Assert::null($storage->load(key: $key));
         Assert::null($this->fetchRow('stale-claim'));
-        Assert::true($storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1')));
+        Assert::notNull($claim = $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1')));
     }
 
     public function staleClaimAtExactDeadlineIsReclaimable(): void
     {
         $storage = $this->createStorage(claimTtlSeconds: 60);
         $key = new IdempotencyKey(value: 'edge-claim');
-        $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
+        $claim = $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
 
         $this->now = $this->now->modify('+60 seconds');
 
         Assert::null($storage->load(key: $key));
-        Assert::true($storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h2')));
+        Assert::notNull($claim = $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h2')));
     }
 
     public function allowsClaimTtlOfOne(): void
     {
         $storage = new DbIdempotencyStorage(db: $this->db, clock: $this->clock, claimTtlSeconds: 1);
 
-        Assert::true($storage->claim(
+        Assert::notNull($claim = $storage->claim(
             key: new IdempotencyKey(value: 'ttl-one'),
             fingerprint: new IdempotencyFingerprint(hash: 'h1'),
         ));
@@ -587,7 +590,10 @@ final class SqliteIntegrationTest
             expiresAt: $this->now->modify('+3600 seconds'),
         );
 
-        $storage->store(record: $record);
+        Assert::true($storage->store(
+            claim: new IdempotencyClaim(key: $key, fingerprint: $fingerprint, token: '2026-06-11 11:00:00'),
+            record: $record,
+        ));
 
         $loaded = $storage->load(key: $key);
 
@@ -607,15 +613,15 @@ final class SqliteIntegrationTest
     {
         $key = new IdempotencyKey(value: 'late-store');
         $first = $this->createStorage(claimTtlSeconds: 60);
-        $first->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'first'));
+        $claimOfFirst = $first->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'first'));
 
         $this->now = $this->now->modify('+61 seconds');
 
         $second = $this->createStorage(claimTtlSeconds: 60);
         Assert::null($second->load(key: $key));
-        Assert::true($second->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'second')));
+        Assert::notNull($claimOfSecond = $second->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'second')));
 
-        $first->store(record: IdempotencyRecord::restore(
+        $first->store(claim: $claimOfFirst, record: IdempotencyRecord::restore(
             key: $key,
             fingerprint: new IdempotencyFingerprint(hash: 'first'),
             response: new IdempotencyResponse(statusCode: 200, headers: [], body: 'late'),
@@ -639,21 +645,21 @@ final class SqliteIntegrationTest
     {
         $key = new IdempotencyKey(value: 'late-vs-stored');
         $first = $this->createStorage(claimTtlSeconds: 60);
-        $first->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'first'));
+        $claimOfFirst = $first->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'first'));
 
         $this->now = $this->now->modify('+61 seconds');
 
         $second = $this->createStorage(claimTtlSeconds: 60);
         Assert::null($second->load(key: $key));
-        Assert::true($second->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'second')));
-        $second->store(record: IdempotencyRecord::restore(
+        Assert::notNull($claimOfSecond = $second->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'second')));
+        $second->store(claim: $claimOfSecond, record: IdempotencyRecord::restore(
             key: $key,
             fingerprint: new IdempotencyFingerprint(hash: 'second'),
             response: new IdempotencyResponse(statusCode: 201, headers: [], body: 'replacement'),
             expiresAt: $this->now->modify('+3600 seconds'),
         ));
 
-        $first->store(record: IdempotencyRecord::restore(
+        $first->store(claim: $claimOfFirst, record: IdempotencyRecord::restore(
             key: $key,
             fingerprint: new IdempotencyFingerprint(hash: 'first'),
             response: new IdempotencyResponse(statusCode: 500, headers: [], body: 'late'),
@@ -679,12 +685,12 @@ final class SqliteIntegrationTest
         $storageA = $this->createStorage(claimTtlSeconds: 60);
         $storageB = $this->createStorage(claimTtlSeconds: 60);
 
-        Assert::true($storageA->claim(key: $keyA, fingerprint: new IdempotencyFingerprint(hash: 'a')));
-        Assert::true($storageB->claim(key: $keyB, fingerprint: new IdempotencyFingerprint(hash: 'b')));
+        Assert::notNull($claimOfStorageAKeyA = $storageA->claim(key: $keyA, fingerprint: new IdempotencyFingerprint(hash: 'a')));
+        Assert::notNull($claimOfStorageBKeyB = $storageB->claim(key: $keyB, fingerprint: new IdempotencyFingerprint(hash: 'b')));
 
         $this->now = $this->now->modify('+10 seconds');
 
-        $storageA->store(record: IdempotencyRecord::restore(
+        $storageA->store(claim: $claimOfStorageAKeyA, record: IdempotencyRecord::restore(
             key: $keyA,
             fingerprint: new IdempotencyFingerprint(hash: 'a'),
             response: new IdempotencyResponse(statusCode: 200, headers: [], body: 'from-a'),
@@ -697,7 +703,7 @@ final class SqliteIntegrationTest
         Assert::same((int) $rowB['claimed'], 1);
         Assert::same($rowB['body'], '');
 
-        $storageB->store(record: IdempotencyRecord::restore(
+        $storageB->store(claim: $claimOfStorageBKeyB, record: IdempotencyRecord::restore(
             key: $keyB,
             fingerprint: new IdempotencyFingerprint(hash: 'b'),
             response: new IdempotencyResponse(statusCode: 201, headers: [], body: 'from-b'),
@@ -718,13 +724,13 @@ final class SqliteIntegrationTest
         $storage = $this->createStorage(claimTtlSeconds: 60);
 
         $key = new IdempotencyKey(value: 'swept-mid-flight');
-        $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
+        $claim = $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
 
         // GC / an operator removed the row while the handler was running; the
-        // storage instance still remembers the claim deadline.
+        // request still holds its claim.
         $this->db->createCommand()->delete(table: 'idempotency_keys', condition: ['key' => 'swept-mid-flight'])->execute();
 
-        $storage->store(record: IdempotencyRecord::restore(
+        $storage->store(claim: $claim, record: IdempotencyRecord::restore(
             key: $key,
             fingerprint: new IdempotencyFingerprint(hash: 'h1'),
             response: new IdempotencyResponse(statusCode: 200, headers: [], body: 'survived'),
@@ -746,17 +752,17 @@ final class SqliteIntegrationTest
     {
         $key = new IdempotencyKey(value: 'double-store');
         $storage = $this->createStorage(claimTtlSeconds: 3600);
-        $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
+        $claim = $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
 
-        $recordOf = fn(string $body): \Rasuvaeff\Yii3Idempotency\IdempotencyRecord => IdempotencyRecord::restore(
+        $recordOf = fn(string $body): \Rasuvaeff\Idempotency\IdempotencyRecord => IdempotencyRecord::restore(
             key: $key,
             fingerprint: new IdempotencyFingerprint(hash: 'h1'),
             response: new IdempotencyResponse(statusCode: 200, headers: [], body: $body),
             expiresAt: $this->now->modify('+3600 seconds'),
         );
 
-        $storage->store(record: $recordOf('first'));
-        $storage->store(record: $recordOf('second'));
+        Assert::true($storage->store(claim: $claim, record: $recordOf('first')));
+        Assert::false($storage->store(claim: $claim, record: $recordOf('second')));
 
         Assert::same($this->fetchRow('double-store')['body'], 'first');
     }
@@ -769,7 +775,7 @@ final class SqliteIntegrationTest
     {
         $key = new IdempotencyKey(value: 'retried-store');
         $storage = $this->createStorage(claimTtlSeconds: 3600);
-        $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
+        $claim = $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'h1'));
         $record = IdempotencyRecord::restore(
             key: $key,
             fingerprint: new IdempotencyFingerprint(hash: 'h1'),
@@ -783,7 +789,7 @@ final class SqliteIntegrationTest
         $failure = null;
 
         try {
-            $storage->store(record: $record);
+            $storage->store(claim: $claim, record: $record);
         } catch (\Throwable $caught) {
             $failure = $caught;
         }
@@ -792,7 +798,7 @@ final class SqliteIntegrationTest
         Assert::string($failure->getMessage())->contains('deadlock');
 
         $this->db->getActivePdo()->exec('DROP TRIGGER refuse_update');
-        $storage->store(record: $record);
+        $storage->store(claim: $claim, record: $record);
 
         $row = $this->fetchRow('retried-store');
         Assert::notNull($row);
@@ -809,18 +815,19 @@ final class SqliteIntegrationTest
             key: new IdempotencyKey(value: 'old-claim'),
             fingerprint: new IdempotencyFingerprint(hash: 'h1'),
         );
-        $storage->store(record: IdempotencyRecord::restore(
-            key: new IdempotencyKey(value: 'old-record'),
-            fingerprint: new IdempotencyFingerprint(hash: 'h2'),
-            response: new IdempotencyResponse(statusCode: 200, headers: [], body: 'ok'),
-            expiresAt: $this->now->modify('+30 seconds'),
-        ));
-        $storage->store(record: IdempotencyRecord::restore(
-            key: new IdempotencyKey(value: 'fresh-record'),
-            fingerprint: new IdempotencyFingerprint(hash: 'h3'),
-            response: new IdempotencyResponse(statusCode: 200, headers: [], body: 'ok'),
-            expiresAt: $this->now->modify('+7200 seconds'),
-        ));
+
+        foreach (['old-record' => ['h2', '+30 seconds'], 'fresh-record' => ['h3', '+7200 seconds']] as $name => [$hash, $ttl]) {
+            $key = new IdempotencyKey(value: $name);
+            $fingerprint = new IdempotencyFingerprint(hash: $hash);
+            $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
+            Assert::notNull($claim);
+            $storage->store(claim: $claim, record: IdempotencyRecord::restore(
+                key: $key,
+                fingerprint: $fingerprint,
+                response: new IdempotencyResponse(statusCode: 200, headers: [], body: 'ok'),
+                expiresAt: $this->now->modify($ttl),
+            ));
+        }
 
         $this->now = $this->now->modify('+90 seconds');
 
@@ -892,15 +899,15 @@ final class SqliteIntegrationTest
         // arriving from the previous owner matches nothing
         $key = new IdempotencyKey(value: 'fenced');
         $first = $this->createStorage(claimTtlSeconds: 60);
-        $first->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'first'));
+        $claimOfFirst = $first->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'first'));
 
         $this->now = $this->now->modify('+61 seconds');
 
         $second = $this->createStorage(claimTtlSeconds: 60);
         Assert::null($second->load(key: $key));
-        Assert::true($second->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'second')));
+        Assert::notNull($claimOfSecond = $second->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'second')));
 
-        $first->release(key: $key);
+        $first->release(claim: $claimOfFirst);
 
         $row = $this->fetchRow('fenced');
         Assert::notNull($row);
@@ -909,14 +916,18 @@ final class SqliteIntegrationTest
 
     public function releaseOwnsNothingItDidNotClaim(): void
     {
-        // a release from a process that never took this claim — a retry that
-        // failed before claiming, a storage rebuilt mid-request — must not
-        // delete the claim whoever did take it is working under
+        // a release carrying a token the row does not hold — a claim taken
+        // earlier and since replaced — must not delete the claim whoever
+        // holds the key now is working under
         $key = new IdempotencyKey(value: 'not-mine');
         $owner = $this->createStorage();
         $owner->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'owner'));
 
-        $this->createStorage()->release(key: $key);
+        Assert::false($this->createStorage()->release(claim: new IdempotencyClaim(
+            key: $key,
+            fingerprint: new IdempotencyFingerprint(hash: 'owner'),
+            token: '2026-06-11 12:59:59',
+        )));
 
         $row = $this->fetchRow('not-mine');
         Assert::notNull($row);
@@ -932,7 +943,7 @@ final class SqliteIntegrationTest
         // would delete a response already handed to the client.
         $key = new IdempotencyKey(value: 'coincide');
         $storage = $this->createStorage(claimTtlSeconds: 3600);
-        $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'mine'));
+        $claim = $storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'mine'));
 
         // what a taking-over process would leave behind: a finished record whose
         // TTL deadline happens to equal our claim deadline
@@ -945,7 +956,7 @@ final class SqliteIntegrationTest
             body: 'delivered',
         );
 
-        $storage->release(key: $key);
+        $storage->release(claim: $claim);
 
         $row = $this->fetchRow('coincide');
         Assert::notNull($row);
@@ -960,15 +971,15 @@ final class SqliteIntegrationTest
         $key = new IdempotencyKey(value: 'stored-then-released');
         $fingerprint = new IdempotencyFingerprint(hash: 'h1');
 
-        $storage->claim(key: $key, fingerprint: $fingerprint);
-        $storage->store(record: IdempotencyRecord::restore(
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
+        $storage->store(claim: $claim, record: IdempotencyRecord::restore(
             key: $key,
             fingerprint: $fingerprint,
             response: new IdempotencyResponse(statusCode: 200, headers: [], body: 'kept'),
             expiresAt: $this->now->modify('+3600 seconds'),
         ));
 
-        $storage->release(key: $key);
+        $storage->release(claim: $claim);
 
         $loaded = $storage->load(key: $key);
         Assert::notNull($loaded);
@@ -1066,8 +1077,8 @@ final class SqliteIntegrationTest
         $key = new IdempotencyKey(value: 'binary-body');
         $fingerprint = new IdempotencyFingerprint(hash: 'h1');
 
-        $storage->claim(key: $key, fingerprint: $fingerprint);
-        $storage->store(record: IdempotencyRecord::restore(
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
+        $storage->store(claim: $claim, record: IdempotencyRecord::restore(
             key: $key,
             fingerprint: $fingerprint,
             response: new IdempotencyResponse(statusCode: 200, headers: [], body: $body),
@@ -1100,8 +1111,8 @@ final class SqliteIntegrationTest
         $key = new IdempotencyKey(value: 'text-body');
         $fingerprint = new IdempotencyFingerprint(hash: 'h1');
 
-        $storage->claim(key: $key, fingerprint: $fingerprint);
-        $storage->store(record: IdempotencyRecord::restore(
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
+        $storage->store(claim: $claim, record: IdempotencyRecord::restore(
             key: $key,
             fingerprint: $fingerprint,
             response: new IdempotencyResponse(statusCode: 200, headers: [], body: $body),
@@ -1145,7 +1156,7 @@ final class SqliteIntegrationTest
 
         $storage = $this->createStorage(gcDivisor: 1);
 
-        Assert::true($storage->claim(
+        Assert::notNull($claim = $storage->claim(
             key: new IdempotencyKey(value: 'sweeper'),
             fingerprint: new IdempotencyFingerprint(hash: 'h1'),
         ));
@@ -1196,7 +1207,7 @@ final class SqliteIntegrationTest
 
         $this->insertRow(key: 'contended', fingerprint: 'h1', expiresAt: '2026-06-11 13:00:00', claimed: true);
 
-        Assert::false($storage->claim(key: $key, fingerprint: $fingerprint));
+        Assert::null($storage->claim(key: $key, fingerprint: $fingerprint));
         Assert::notNull($this->fetchRow('garbage'));
     }
 
@@ -1205,7 +1216,7 @@ final class SqliteIntegrationTest
         $this->insertRow(key: 'garbage', fingerprint: 'h0', expiresAt: '2026-06-11 11:00:00', claimed: false);
         $this->makeDeletesFail();
 
-        Assert::true($this->createStorage(gcDivisor: 1)->claim(
+        Assert::notNull($this->createStorage(gcDivisor: 1)->claim(
             key: new IdempotencyKey(value: 'sweeper'),
             fingerprint: new IdempotencyFingerprint(hash: 'h1'),
         ));
@@ -1233,14 +1244,14 @@ final class SqliteIntegrationTest
         $storage = $this->createStorage();
         $key = new IdempotencyKey(value: 'finished');
         $fingerprint = new IdempotencyFingerprint(hash: 'h1');
-        $storage->claim(key: $key, fingerprint: $fingerprint);
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
         $this->db->createCommand()->update(
             table: 'idempotency_keys',
             columns: ['claimed' => 0, 'body' => 'theirs'],
             condition: ['key' => 'finished'],
         )->execute();
 
-        $storage->store(record: IdempotencyRecord::restore(
+        $storage->store(claim: $claim, record: IdempotencyRecord::restore(
             key: $key,
             fingerprint: $fingerprint,
             response: new IdempotencyResponse(statusCode: 201, headers: [], body: 'ours'),
@@ -1259,6 +1270,99 @@ final class SqliteIntegrationTest
             clock: $this->clock,
             gcDivisor: -1,
         );
+    }
+
+    public function oneStorageObjectServingBothRequestsStillFencesTheLateOne(): void
+    {
+        // Swoole, ReactPHP, fibers: one storage object, two requests under one
+        // key. The token travels in the claim, so the second claim cannot
+        // replace what the first request will present (the per-instance map
+        // of 3.x did exactly that).
+        $storage = $this->createStorage(claimTtlSeconds: 60);
+        $key = new IdempotencyKey(value: 'shared-object');
+        $fingerprint = new IdempotencyFingerprint(hash: 'h1');
+        $recordOf = fn(string $body): IdempotencyRecord => IdempotencyRecord::restore(
+            key: $key,
+            fingerprint: $fingerprint,
+            response: new IdempotencyResponse(statusCode: 200, headers: [], body: $body),
+            expiresAt: $this->now->modify('+3600 seconds'),
+        );
+
+        $late = $storage->claim(key: $key, fingerprint: $fingerprint);
+        Assert::notNull($late);
+
+        $this->now = $this->now->modify('+61 seconds');
+        Assert::null($storage->load(key: $key));
+        $owner = $storage->claim(key: $key, fingerprint: $fingerprint);
+        Assert::notNull($owner);
+        Assert::false($late->token === $owner->token);
+
+        Assert::false($storage->store(claim: $late, record: $recordOf('late')));
+        Assert::false($storage->release(claim: $late));
+
+        $row = $this->fetchRow('shared-object');
+        Assert::notNull($row);
+        Assert::same((int) $row['claimed'], 1);
+        Assert::same($row['body'], '');
+
+        Assert::true($storage->store(claim: $owner, record: $recordOf('owner')));
+        Assert::same($storage->load(key: $key)?->response->body, 'owner');
+        Assert::false($storage->store(claim: $late, record: $recordOf('late again')));
+        Assert::same($storage->load(key: $key)?->response->body, 'owner');
+    }
+
+    public function theClaimCarriesItsDeadlineAsTheToken(): void
+    {
+        $storage = $this->createStorage(claimTtlSeconds: 90);
+        $key = new IdempotencyKey(value: 'token');
+        $fingerprint = new IdempotencyFingerprint(hash: 'h1');
+
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
+
+        Assert::notNull($claim);
+        Assert::same($claim->token, '2026-06-11 12:01:30');
+        Assert::same($claim->token, $this->fetchRow('token')['expires_at']);
+        Assert::true($claim->key->equals($key));
+        Assert::true($claim->fingerprint->equals($fingerprint));
+    }
+
+    public function releaseReportsWhetherTheClaimWasStillThere(): void
+    {
+        $storage = $this->createStorage();
+        $claim = $storage->claim(
+            key: new IdempotencyKey(value: 'release-twice'),
+            fingerprint: new IdempotencyFingerprint(hash: 'h1'),
+        );
+        Assert::notNull($claim);
+
+        Assert::true($storage->release(claim: $claim));
+        Assert::null($this->fetchRow('release-twice'));
+        Assert::false($storage->release(claim: $claim));
+    }
+
+    public function storeRejectsARecordOfAnotherClaim(): void
+    {
+        $storage = $this->createStorage();
+        $claim = $storage->claim(
+            key: new IdempotencyKey(value: 'mine'),
+            fingerprint: new IdempotencyFingerprint(hash: 'h1'),
+        );
+        Assert::notNull($claim);
+
+        try {
+            $storage->store(claim: $claim, record: IdempotencyRecord::restore(
+                key: new IdempotencyKey(value: 'someone-elses'),
+                fingerprint: new IdempotencyFingerprint(hash: 'h1'),
+                response: new IdempotencyResponse(statusCode: 200, headers: [], body: 'x'),
+                expiresAt: $this->now->modify('+3600 seconds'),
+            ));
+            Assert::fail('Expected InvalidArgumentException');
+        } catch (\InvalidArgumentException $exception) {
+            Assert::same($exception->getMessage(), 'Idempotency record does not belong to the claim');
+        }
+
+        Assert::null($this->fetchRow('someone-elses'));
+        Assert::same((int) $this->fetchRow('mine')['claimed'], 1);
     }
 
     private function makeDeletesFail(): void

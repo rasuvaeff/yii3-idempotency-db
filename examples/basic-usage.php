@@ -5,10 +5,10 @@ declare(strict_types=1);
 require __DIR__ . '/../vendor/autoload.php';
 
 use Psr\Clock\ClockInterface;
-use Rasuvaeff\Yii3Idempotency\IdempotencyFingerprint;
-use Rasuvaeff\Yii3Idempotency\IdempotencyKey;
-use Rasuvaeff\Yii3Idempotency\IdempotencyRecord;
-use Rasuvaeff\Yii3Idempotency\IdempotencyResponse;
+use Rasuvaeff\Idempotency\IdempotencyFingerprint;
+use Rasuvaeff\Idempotency\IdempotencyKey;
+use Rasuvaeff\Idempotency\IdempotencyRecord;
+use Rasuvaeff\Idempotency\IdempotencyResponse;
 use Rasuvaeff\Yii3IdempotencyDb\DbIdempotencyStorage;
 use Yiisoft\Db\Cache\SchemaCache;
 use Yiisoft\Db\Sqlite\Connection as SqliteConnection;
@@ -46,7 +46,7 @@ $fingerprint = new IdempotencyFingerprint(hash: hash('sha256', "POST\n/orders\n{
 
 echo "1. Claim key: ";
 $claimed = $storage->claim(key: $key, fingerprint: $fingerprint);
-echo $claimed ? 'OK' : 'FAIL';
+echo $claimed !== null ? 'OK' : 'FAIL';
 echo "\n";
 
 $record = IdempotencyRecord::restore(
@@ -61,8 +61,8 @@ $record = IdempotencyRecord::restore(
 );
 
 echo "2. Store response: ";
-$storage->store(record: $record);
-echo "OK\n";
+echo $claimed !== null && $storage->store(claim: $claimed, record: $record) ? 'OK' : 'FAIL';
+echo "\n";
 
 echo "3. Load and replay: ";
 $loaded = $storage->load(key: $key);
@@ -74,7 +74,7 @@ if ($loaded !== null) {
 
 echo "4. Duplicate claim: ";
 $again = $storage->claim(key: $key, fingerprint: $fingerprint);
-echo $again ? 'FAIL (should be false)' : 'OK (rejected as expected)';
+echo $again !== null ? 'FAIL (should be null)' : 'OK (rejected as expected)';
 echo "\n";
 
 $db->close();

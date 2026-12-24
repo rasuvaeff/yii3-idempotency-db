@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Psr\Clock\ClockInterface;
-use Rasuvaeff\Yii3Idempotency\IdempotencyStorage;
+use Rasuvaeff\Idempotency\IdempotencyStorage;
 use Rasuvaeff\Yii3IdempotencyDb\DbIdempotencyStorage;
 use Rasuvaeff\Yii3IdempotencyDb\IdempotencyKeysTableName;
 use Yiisoft\Db\Connection\ConnectionInterface;

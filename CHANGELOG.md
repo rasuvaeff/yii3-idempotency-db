@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.0.0 — 2026-12-24
+
+- **Breaking: built on `rasuvaeff/idempotency`.** The middleware and the storage contract moved from `rasuvaeff/yii3-idempotency` to the framework-agnostic `rasuvaeff/idempotency` (`Rasuvaeff\Idempotency`, was `Rasuvaeff\Yii3Idempotency`). This package requires it together with `rasuvaeff/yii3-idempotency` ^3.0, which keeps the Yii3 wiring. `Rasuvaeff\Yii3IdempotencyDb` keeps its name; the table, the migrations and the params are unchanged, and rows written by 3.x are read by 4.0. See `UPGRADE.md`.
+- **Breaking: `DbIdempotencyStorage` follows the claim-receipt contract.** `claim()` returns `?IdempotencyClaim`, `store($claim, $record)` and `release($claim)` return `bool`. The ownership token — the claim deadline, as before — now travels in the claim instead of being remembered inside the storage object (`ClaimDeadlines` and its 1024-entry map are gone).
+- **Fixed:** when one storage object served two requests under the same key — Swoole, ReactPHP, AMPHP, fibers — the second claim replaced the first one's remembered deadline, so a handler that outlived `claimTtlSeconds` could overwrite the claim that had taken its key over. PHP-FPM and RoadRunner were not affected. A fenced-out `store()` is now reported as `false`, and the middleware answers that request with `409 Conflict`.
+
 ## 3.2.0 — 2026-12-23
 
 - Fixed: on MySQL and MariaDB a response over 65,535 bytes (about 48 KB of binary, stored as base64) was sent but not stored, so a retry after the claim TTL ran the handler again. The new migration `M261223000000WidenIdempotencyBody` widens `body` to `LONGTEXT` there; it skips a column already widened by hand and does nothing on PostgreSQL and SQLite. It rebuilds the table — see UPGRADE.md (#44).
