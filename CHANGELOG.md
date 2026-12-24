@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.0.0 — 2026-12-24
 
 - **Breaking: built on `rasuvaeff/idempotency`.** The middleware and the storage contract moved from `rasuvaeff/yii3-idempotency` to the framework-agnostic `rasuvaeff/idempotency` (`Rasuvaeff\Idempotency`, was `Rasuvaeff\Yii3Idempotency`). This package requires it together with `rasuvaeff/yii3-idempotency` ^3.0, which keeps the Yii3 wiring. `Rasuvaeff\Yii3IdempotencyDb` keeps its name; the table, the migrations and the params are unchanged, and rows written by 3.x are read by 4.0. See `UPGRADE.md`.
 - **Breaking: `DbIdempotencyStorage` follows the claim-receipt contract.** `claim()` returns `?IdempotencyClaim`, `store($claim, $record)` and `release($claim)` return `bool`. The ownership token — the claim deadline, as before — now travels in the claim instead of being remembered inside the storage object (`ClaimDeadlines` and its 1024-entry map are gone).
