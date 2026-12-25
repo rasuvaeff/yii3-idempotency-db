@@ -1,5 +1,11 @@
 # Upgrade guide
 
+## 4.1 → 4.2
+
+No migration and no code change in the application. The middleware now comes
+from `rasuvaeff/idempotency` 1.0; `composer update` moves the family together.
+What changed in its answers is in UPGRADE.md of `rasuvaeff/yii3-idempotency`.
+
 ## 4.0 → 4.1
 
 ### MySQL and MariaDB: run the two new migrations

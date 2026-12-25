@@ -136,7 +136,7 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
             ->where(condition: ['and', ['key' => $key->value], ['claimed' => true]])
             ->scalar();
 
-        return \is_string($fingerprint) ? new IdempotencyFingerprint($fingerprint) : null;
+        return \is_string($fingerprint) && $fingerprint !== '' ? new IdempotencyFingerprint($fingerprint) : null;
     }
 
     /**

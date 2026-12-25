@@ -5,7 +5,7 @@ Guidance for AI agents working on this package. Read before changing code.
 ## What this is
 
 Database-backed idempotency storage for Yii3 APIs. Implements
-`IdempotencyStorage` from the `rasuvaeff/idempotency` core (^0.1). Stores idempotency
+`IdempotencyStorage` from the `rasuvaeff/idempotency` core (^1.0). Stores idempotency
 records in a database table with atomic claim via `INSERT` (unique PK on `key`),
 response replay through row mapping, and TTL-based expiration checked on `load()`.
 A migration for `yiisoft/db-migration` ships in `src/Migration/`.

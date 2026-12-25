@@ -17,7 +17,7 @@ Database-backed хранилище идемпотентности для Yii3 AP
 ## Требования
 
 - PHP 8.3+
-- `rasuvaeff/idempotency` ^0.1 и `rasuvaeff/yii3-idempotency` ^3.0 (middleware и его подключение к Yii3)
+- `rasuvaeff/idempotency` ^1.0 и `rasuvaeff/yii3-idempotency` ^3.1 (middleware и его подключение к Yii3)
 - `yiisoft/db` ^2.0
 - `yiisoft/db-migration` ^2.0
 - `psr/clock` ^1.0
