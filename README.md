@@ -17,7 +17,7 @@ via `INSERT` (unique PK), response replay, and TTL-based expiration.
 ## Requirements
 
 - PHP 8.3+
-- `rasuvaeff/idempotency` ^0.1 and `rasuvaeff/yii3-idempotency` ^3.0 (the middleware and its Yii3 wiring)
+- `rasuvaeff/idempotency` ^1.0 and `rasuvaeff/yii3-idempotency` ^3.1 (the middleware and its Yii3 wiring)
 - `yiisoft/db` ^2.0
 - `yiisoft/db-migration` ^2.0
 - `psr/clock` ^1.0

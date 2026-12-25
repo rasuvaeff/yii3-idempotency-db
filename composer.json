@@ -24,8 +24,8 @@
     "require": {
         "php": "8.3 - 8.5",
         "psr/clock": "^1.0",
-        "rasuvaeff/idempotency": "^0.1",
-        "rasuvaeff/yii3-idempotency": "^3.0",
+        "rasuvaeff/idempotency": "^1.0",
+        "rasuvaeff/yii3-idempotency": "^3.1",
         "yiisoft/db": "^2.0",
         "yiisoft/db-migration": "^2.1"
     },
@@ -35,7 +35,7 @@
         "infection/infection": "^0.35",
         "maglnet/composer-require-checker": "^4.17",
         "nyholm/psr7": "^1.8",
-        "rasuvaeff/idempotency-testing": "^0.2",
+        "rasuvaeff/idempotency-testing": "^0.3",
         "rasuvaeff/property-testing-sim": "^0.2",
         "rasuvaeff/property-testing-testo": "^1.0",
         "rasuvaeff/rector-named-literals": "^1.0",

@@ -8,7 +8,7 @@ composer require rasuvaeff/yii3-idempotency-db
 
 ## Rules
 
-- `DbIdempotencyStorage` implements `IdempotencyStorage` from `rasuvaeff/idempotency` (^0.1),
+- `DbIdempotencyStorage` implements `IdempotencyStorage` from `rasuvaeff/idempotency` (^1.0),
   plus the `ClaimedFingerprintProvider` (in-flight 422 vs 409) and
   `ClaimedDeadlineProvider` (`Retry-After` on the in-flight 409) capabilities.
 - Atomic claim via `INSERT` with unique PK on `key` column; claim rows carry a

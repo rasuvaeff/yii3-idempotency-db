@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.2.0 — 2026-12-25
+
+See UPGRADE.md. No migration.
+
+- Needs `rasuvaeff/idempotency` ^1.0 and `rasuvaeff/yii3-idempotency` ^3.1. The storage contract and the table are unchanged.
+- A row whose fingerprint is empty is reported as `InvalidRecordRowException`, like any other corrupted row; a claim row with an empty fingerprint reports no fingerprint.
+- The contract suite is `rasuvaeff/idempotency-testing` ^0.3.
+
 ## 4.1.0 — 2026-12-25
 
 See UPGRADE.md.
