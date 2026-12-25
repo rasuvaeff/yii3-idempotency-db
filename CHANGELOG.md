@@ -1,6 +1,15 @@
 # Changelog
 
-## 4.0.0 — 2026-12-24
+## 4.1.0 — 2026-12-25
+
+See UPGRADE.md.
+
+- Fixed: two claims of one key taken within the same second shared a token, so the receipt of a released claim could release or finish the claim taken after it. The token is still the `expires_at` the claim wrote, now with six random digits as its fraction (`2026-01-01 00:01:00.482163`); no schema change, and claims taken by 4.0 keep working (#48).
+- Fixed: on MySQL, when several requests raced for a key whose claim had expired, the server could pick one of them as a deadlock victim and the request failed with error 1213. Outside a transaction `claim()` now answers `null` for it, as for any taken key, and the cleanup in `load()` ignores it; inside the caller's transaction the error is still passed on, because the database has rolled that transaction back (#49).
+- Fixed: on MySQL and MariaDB the `claimed` column was created as `bit(1)` with a default of `b'1'` instead of false. The new migration `M261225000100ClaimedDefaultsToFalse` corrects the default; it rewrites no rows. Nothing the storage wrote was affected (#50).
+- Fixed: on MySQL and MariaDB keys that differ only in case or accents (on MariaDB in trailing spaces too) were the same key, because a `VARCHAR` compares by the collation of the server: a request under `order-1` was answered with the response stored under `Order-1`. The new migration `M261225000000CompareIdempotencyKeysByBytes` turns `key` into `VARBINARY`; it skips a column that is no longer a `VARCHAR` and does nothing on PostgreSQL and SQLite. It rebuilds the table once (#51).
+- The storage is now checked against the 37 contract scenarios of `rasuvaeff/idempotency-testing`, on SQLite in the build and on MySQL, MariaDB and PostgreSQL in CI, where a race of six processes over 150 keys runs as well. CI gained a MariaDB leg.
+
 
 - **Breaking: built on `rasuvaeff/idempotency`.** The middleware and the storage contract moved from `rasuvaeff/yii3-idempotency` to the framework-agnostic `rasuvaeff/idempotency` (`Rasuvaeff\Idempotency`, was `Rasuvaeff\Yii3Idempotency`). This package requires it together with `rasuvaeff/yii3-idempotency` ^3.0, which keeps the Yii3 wiring. `Rasuvaeff\Yii3IdempotencyDb` keeps its name; the table, the migrations and the params are unchanged, and rows written by 3.x are read by 4.0. See `UPGRADE.md`.
 - **Breaking: `DbIdempotencyStorage` follows the claim-receipt contract.** `claim()` returns `?IdempotencyClaim`, `store($claim, $record)` and `release($claim)` return `bool`. The ownership token — the claim deadline, as before — now travels in the claim instead of being remembered inside the storage object (`ClaimDeadlines` and its 1024-entry map are gone).

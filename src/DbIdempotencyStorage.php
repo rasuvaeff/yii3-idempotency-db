@@ -40,6 +40,25 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
     private const string DATETIME_FORMAT = 'Y-m-d H:i:s';
 
     /**
+     * What the SQL comparisons of `expires_at` with "now" put after the
+     * current second. A claim's `expires_at` ends in a random fraction (see
+     * {@see self::claim()}), and as text `…00:01:00.482163` sorts after
+     * `…00:01:00`: without this the claim would outlive its deadline by up to
+     * a second.
+     */
+    private const string END_OF_SECOND = '.999999';
+
+    private const int NONCE_MIN = 0;
+
+    private const int NONCE_MAX = 999_999;
+
+    /** MySQL and MariaDB: "Deadlock found when trying to get lock". */
+    private const int MYSQL_DEADLOCK = 1213;
+
+    /** PostgreSQL: `deadlock_detected`. */
+    private const string PGSQL_DEADLOCK = '40P01';
+
+    /**
      * @param non-empty-string $table
      * @param int $claimTtlSeconds Deadline for an in-flight claim: a claimed row older
      * than this is treated as stale (crashed process) and may be re-claimed.
@@ -84,7 +103,7 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
         $mapper = new RecordRowMapper();
 
         if ($this->isClaimedRow(row: $row)) {
-            if ($this->clock->now() >= $mapper->expiresAt(row: $row)) {
+            if ($this->clock->now() >= $this->deadline(row: $row)) {
                 $this->deleteExpiredRow(key: $key, claimed: true);
             }
 
@@ -139,45 +158,46 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
         }
 
         /** @var array<array-key, mixed> $row */
-        return (new RecordRowMapper())->expiresAt(row: $row);
+        return $this->deadline(row: $row);
     }
 
     /**
-     * The claim's token is the `expires_at` value this call wrote. A takeover
-     * happens only after that deadline has passed, and `claimTtlSeconds` is at
-     * least one second, so the new owner necessarily writes a later deadline:
-     * the pair (claimed, expires_at) identifies one claim and no other. The
-     * token travels in the returned claim — the storage keeps nothing, so one
-     * instance can serve any number of concurrent requests.
+     * The claim's token is the `expires_at` value this call wrote: the
+     * deadline to the second, then six random digits as its fraction. The
+     * deadline alone is not unique — a claim released and taken again within
+     * one second would get the same one, and the receipt of the released
+     * claim would then release or finish the new claim (#48). The fraction
+     * tells them apart and the value is still a datetime. The token travels in
+     * the returned claim — the storage keeps nothing, so one instance can
+     * serve any number of concurrent requests.
      */
     #[\Override]
     public function claim(IdempotencyKey $key, IdempotencyFingerprint $fingerprint): ?IdempotencyClaim
     {
-        $deadline = $this->formatDateTime($this->clock->now()->modify("+{$this->claimTtlSeconds} seconds"));
+        $token = sprintf(
+            '%s.%06d',
+            $this->formatDateTime($this->clock->now()->modify("+{$this->claimTtlSeconds} seconds")),
+            random_int(self::NONCE_MIN, self::NONCE_MAX),
+        );
 
-        try {
-            $this->db->createCommand()->insert(
-                table: $this->table,
-                columns: [
-                    'key' => $key->value,
-                    'fingerprint' => $fingerprint->hash,
-                    'status_code' => 0,
-                    'headers' => '{}',
-                    'body' => '',
-                    'body_encoding' => RecordRowMapper::ENCODING_PLAIN,
-                    'expires_at' => $deadline,
-                    'claimed' => 1,
-                ],
-            )->execute();
-        } catch (IntegrityException) {
-            // The unique PK on `key` is the atomicity: a duplicate means the
-            // claim was taken (or the response already stored) by someone else.
+        $inserted = $this->insert([
+            'key' => $key->value,
+            'fingerprint' => $fingerprint->hash,
+            'status_code' => 0,
+            'headers' => '{}',
+            'body' => '',
+            'body_encoding' => RecordRowMapper::ENCODING_PLAIN,
+            'expires_at' => $token,
+            'claimed' => 1,
+        ]);
+
+        if (!$inserted) {
             return null;
         }
 
         $this->sweepAfterClaim();
 
-        return new IdempotencyClaim(key: $key, fingerprint: $fingerprint, token: $deadline);
+        return new IdempotencyClaim(key: $key, fingerprint: $fingerprint, token: $token);
     }
 
     /**
@@ -208,32 +228,23 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
         $headers = json_encode(value: $record->response->headers, flags: JSON_THROW_ON_ERROR);
         [$body, $encoding] = $this->encodeBody($record->response->body);
 
-        if ($this->fencedUpdate(record: $record, headers: $headers, body: $body, encoding: $encoding, deadline: $claim->token) > 0) {
+        if ($this->fencedUpdate(record: $record, headers: $headers, body: $body, encoding: $encoding, token: $claim->token) > 0) {
             return true;
         }
 
-        try {
-            $this->db->createCommand()->insert(
-                table: $this->table,
-                columns: [
-                    'key' => $record->key->value,
-                    'fingerprint' => $record->fingerprint->hash,
-                    'status_code' => $record->response->statusCode,
-                    'headers' => $headers,
-                    'body' => $body,
-                    'body_encoding' => $encoding,
-                    'expires_at' => $this->formatDateTime($record->expiresAt),
-                    'claimed' => 0,
-                ],
-            )->execute();
-        } catch (IntegrityException) {
-            // A competitor's newer claim — or their stored record — owns the
-            // key now. Overwriting it is exactly what this fence exists to
-            // prevent.
-            return false;
-        }
-
-        return true;
+        // false: a competitor's newer claim — or their stored record — owns
+        // the key now. Overwriting it is exactly what this fence exists to
+        // prevent.
+        return $this->insert([
+            'key' => $record->key->value,
+            'fingerprint' => $record->fingerprint->hash,
+            'status_code' => $record->response->statusCode,
+            'headers' => $headers,
+            'body' => $body,
+            'body_encoding' => $encoding,
+            'expires_at' => $this->formatDateTime($record->expiresAt),
+            'claimed' => 0,
+        ]);
     }
 
     /**
@@ -260,8 +271,48 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
     {
         return $this->db->createCommand()->delete(
             table: $this->table,
-            condition: ['<=', 'expires_at', $this->formatDateTime($this->clock->now())],
+            condition: ['<=', 'expires_at', $this->formatDateTime($this->clock->now()) . self::END_OF_SECOND],
         )->execute();
+    }
+
+    /**
+     * Inserts a row into a free key; false when the key is taken.
+     *
+     * The unique PK on `key` is the atomicity: a duplicate means the claim was
+     * taken (or the response already stored) by someone else.
+     *
+     * So does a deadlock outside a transaction. When several requests find the
+     * same expired claim, each deletes it and inserts its own, and InnoDB can
+     * pick one of them as a deadlock victim (#49). The victim's statement did
+     * nothing and a rival is taking the key: that is "taken", not a server
+     * error. Inside the caller's transaction the database has rolled that
+     * transaction back, so there the failure is passed on.
+     *
+     * @param array<string, int|string> $columns
+     */
+    private function insert(array $columns): bool
+    {
+        try {
+            $this->db->createCommand()->insert(table: $this->table, columns: $columns)->execute();
+        } catch (IntegrityException) {
+            return false;
+        } catch (Exception $failure) {
+            if ($this->lostToARival($failure)) {
+                return false;
+            }
+
+            throw $failure;
+        }
+
+        return true;
+    }
+
+    private function lostToARival(Exception $failure): bool
+    {
+        $errorInfo = $failure->errorInfo ?? [];
+        $deadlock = ($errorInfo[1] ?? null) === self::MYSQL_DEADLOCK || ($errorInfo[0] ?? null) === self::PGSQL_DEADLOCK;
+
+        return $deadlock && !$this->db->getTransaction() instanceof TransactionInterface;
     }
 
     /**
@@ -274,15 +325,36 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
      */
     private function deleteExpiredRow(IdempotencyKey $key, bool $claimed): void
     {
-        $this->db->createCommand()->delete(
-            table: $this->table,
-            condition: [
-                'and',
-                ['key' => $key->value],
-                ['claimed' => $claimed],
-                ['<=', 'expires_at', $this->formatDateTime($this->clock->now())],
-            ],
-        )->execute();
+        try {
+            $this->db->createCommand()->delete(
+                table: $this->table,
+                condition: [
+                    'and',
+                    ['key' => $key->value],
+                    ['claimed' => $claimed],
+                    ['<=', 'expires_at', $this->formatDateTime($this->clock->now()) . self::END_OF_SECOND],
+                ],
+            )->execute();
+        } catch (Exception $failure) {
+            // a rival is removing the same row; whether it is gone yet does
+            // not change the answer of load()
+            if (!$this->lostToARival($failure)) {
+                throw $failure;
+            }
+        }
+    }
+
+    /**
+     * The deadline of a claim, without the random fraction its `expires_at`
+     * carries: the claim ends when that second begins, not somewhere inside it.
+     *
+     * @param array<array-key, mixed> $row
+     */
+    private function deadline(array $row): \DateTimeImmutable
+    {
+        $expiresAt = (new RecordRowMapper())->expiresAt(row: $row);
+
+        return $expiresAt->setTime((int) $expiresAt->format('G'), (int) $expiresAt->format('i'), (int) $expiresAt->format('s'));
     }
 
     /**
@@ -364,7 +436,7 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
             ->format(self::DATETIME_FORMAT);
     }
 
-    private function fencedUpdate(IdempotencyRecord $record, string $headers, string $body, string $encoding, string $deadline): int
+    private function fencedUpdate(IdempotencyRecord $record, string $headers, string $body, string $encoding, string $token): int
     {
         return $this->db->createCommand()->update(
             table: $this->table,
@@ -380,7 +452,7 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
                 'and',
                 ['key' => $record->key->value],
                 ['claimed' => true],
-                ['expires_at' => $deadline],
+                ['expires_at' => $token],
             ],
         )->execute();
     }

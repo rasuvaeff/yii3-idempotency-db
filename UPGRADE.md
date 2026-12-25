@@ -1,5 +1,36 @@
 # Upgrade guide
 
+## 4.0 → 4.1
+
+### MySQL and MariaDB: run the two new migrations
+
+```bash
+./yii migrate:up
+```
+
+`M261225000000CompareIdempotencyKeysByBytes` turns `key` from `VARCHAR` into
+`VARBINARY`, so keys that differ only in case or accents stop being the same
+key. `M261225000100ClaimedDefaultsToFalse` sets the default of `claimed` to false.
+Neither does anything on PostgreSQL and SQLite. The order against the code
+deploy does not matter.
+
+The first one rebuilds the table and its primary key and blocks writes until it
+is done; run `deleteExpired()` first, then migrate at a quiet time. The second
+rewrites no rows.
+
+Clients that show a `VARBINARY` as hex (some GUI tools) will show `key` that
+way; the values are the same bytes.
+
+### Nothing to do for the code changes
+
+The token of a claim now ends in six random digits
+(`2026-01-01 00:01:00.482163`). Claims taken by 4.0 keep working during a
+rolling deploy: the comparisons accept both forms. If you parse
+`IdempotencyClaim::$token` yourself, do not: it is opaque.
+
+A request that loses a deadlock on MySQL while taking over an expired claim is
+now answered like any request for a taken key instead of failing.
+
 ## 3.x → 4.0
 
 1. Raise the family in one update: `rasuvaeff/yii3-idempotency` `^3.0` and

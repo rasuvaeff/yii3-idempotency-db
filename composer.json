@@ -35,6 +35,7 @@
         "infection/infection": "^0.35",
         "maglnet/composer-require-checker": "^4.17",
         "nyholm/psr7": "^1.8",
+        "rasuvaeff/idempotency-testing": "^0.2",
         "rasuvaeff/property-testing-sim": "^0.2",
         "rasuvaeff/property-testing-testo": "^1.0",
         "rasuvaeff/rector-named-literals": "^1.0",

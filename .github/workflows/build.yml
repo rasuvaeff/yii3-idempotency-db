@@ -226,6 +226,7 @@ jobs:
       matrix:
         database:
           - mysql
+          - mariadb
           - pgsql
 
     services:
@@ -238,6 +239,21 @@ jobs:
           - 3306:3306
         options: >-
           --health-cmd="mysqladmin ping -hlocalhost -uroot -pidempotency"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      # MariaDB separately from MySQL: its default collation also ignores
+      # trailing spaces, and it does not deadlock on the takeover race the way
+      # MySQL does (#49, #51)
+      mariadb:
+        image: mariadb:11.8@sha256:6422478cb8e159f080fb1d8ccf65101e26fe51385787fde7d16c3b165a331f15
+        env:
+          MARIADB_DATABASE: idempotency
+          MARIADB_ROOT_PASSWORD: idempotency
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
