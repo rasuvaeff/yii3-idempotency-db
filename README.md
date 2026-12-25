@@ -77,8 +77,8 @@ return [
 ./yii migrate:down --limit=1
 ```
 
-The package ships three migrations. The first two are **required** everywhere, the
-third on MySQL and MariaDB:
+The package ships five migrations. The first two are **required** everywhere, the
+other three act on MySQL and MariaDB only:
 `M260611000000CreateIdempotencyKeysTable` creates the table, and
 `M260822000000AddBodyEncodingColumn` adds the `body_encoding` column that every
 claim writes. An installation created before that column existed must run
@@ -91,6 +91,20 @@ MySQL and MariaDB and does nothing elsewhere. `TEXT` ends at 65,535 bytes there
 (about 48 KB of binary, which is stored as base64). A longer response is sent to
 the client but not stored, so after the claim TTL a retry **runs the handler
 again**. Its `down()` keeps the wider column.
+
+`M261225000000CompareIdempotencyKeysByBytes` turns `key` from `VARCHAR` into
+`VARBINARY` on MySQL and MariaDB, so keys compare byte for byte the way they
+always did on PostgreSQL and SQLite. A `VARCHAR` there compares by the
+collation of the server, which ignores case and accents (on MariaDB trailing
+spaces too): before the migration a request under the key `order-1` is
+answered with the response stored under `Order-1`. It rebuilds the table once
+(see [UPGRADE.md](UPGRADE.md)), skips a column that is no longer a `VARCHAR`,
+and its `down()` keeps the binary column.
+
+`M261225000100ClaimedDefaultsToFalse` sets the default of `claimed` to false on
+MySQL and MariaDB, where the first migration left `bit(1) DEFAULT b'1'`. The
+storage always writes the column, so this matters only to a row inserted by
+hand. It rewrites no rows.
 
 `yiisoft/db-migration` resolves the migration through `Injector::make()`, so
 it picks up the table-name value object from the container the same way the
@@ -161,7 +175,13 @@ DI wiring binds `IdempotencyStorage::class` to `DbIdempotencyStorage`.
 1. **Claim**: `INSERT` with unique PK on `key` and `expires_at = now + claimTtlSeconds`.
    If the insert succeeds, the key is claimed atomically. A duplicate key raises a DB
    integrity error, which `claim()` converts to `null`; any other DB error propagates.
-   A successful claim returns an `IdempotencyClaim` carrying the deadline it wrote.
+   A successful claim returns an `IdempotencyClaim` carrying the `expires_at` it
+   wrote: the deadline to the second, then six random digits as its fraction
+   (`2026-01-01 00:01:00.482163`), so two claims of one key never share a
+   token, even when one is released and the next taken within a second. When
+   several requests race for a key whose claim has expired, MySQL may pick one
+   of them as a deadlock victim; outside a transaction `claim()` answers `null`
+   for it, the same as for any taken key.
 2. **Store**: After the handler completes, the response is written only into the
    claim it is handed: a conditional `UPDATE` matching the key, `claimed = 1`
    and the exact `expires_at` the claim carries. If that row is gone — a
@@ -182,8 +202,8 @@ DI wiring binds `IdempotencyStorage::class` to `DbIdempotencyStorage`.
    against its TTL; expired records are deleted.
 4. **Release**: If the handler throws (or returns 5xx), `release()` deletes the
    claim row — but only the claim this storage instance took. The `expires_at`
-   it wrote is the ownership token: a takeover after the claim went stale
-   necessarily wrote a later deadline, so a late release from the previous owner
+   it wrote is the ownership token, and no other claim carries the same one,
+   so a late release from a previous owner
    matches no row and cannot delete either the competitor's claim or the
    response it has already stored.
 5. **Cleanup**: `deleteExpired()` removes all rows past `expires_at` (uses the
@@ -199,7 +219,7 @@ predicate, but the two kinds differ:
 | Operation | Condition |
 |---|---|
 | Expiration cleanup (`load()`, stale-claim reclaim) | The `claimed` flag the caller read plus `expires_at <= now` — the row must still be the expired one it judged |
-| Claim release (`release()`) | The **exact** `expires_at` the claim carries — the ownership token `claim()` returned; a takeover necessarily wrote a later one |
+| Claim release (`release()`) | The **exact** `expires_at` the claim carries — the ownership token `claim()` returned; no other claim carries the same one |
 | Response store (`store()`) | The same exact-deadline token on the `UPDATE`; the fallback INSERT only into an absent key. The token lives in the claim object, not in the storage, so a retried `store()` still finishes the claim row and one storage object can serve concurrent requests |
 
 An unconditional `DELETE WHERE key = :k` cannot tell the row the caller judged

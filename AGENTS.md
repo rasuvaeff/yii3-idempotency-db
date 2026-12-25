@@ -12,7 +12,7 @@ A migration for `yiisoft/db-migration` ships in `src/Migration/`.
 
 Namespace: `Rasuvaeff\Yii3IdempotencyDb`.
 Public API: `DbIdempotencyStorage`, `Exception\InvalidRecordRowException`, and the
-three migrations in `Migration\`.
+five migrations in `Migration\`.
 `RecordRowMapper` is `@internal` (row → `IdempotencyRecord` mapping, unit-tested
 directly).
 
@@ -114,9 +114,28 @@ make release-check
   claim that took over. Never bring a key-to-token map back. A `store()` that
   is retried after a failed write (yii3-idempotency#46, #37) simply presents
   the same claim again.
-- **The token is the deadline, by design.** A takeover happens only after the
-  deadline passed and `claimTtlSeconds >= 1`, so the new owner writes a later
-  `expires_at`; no extra column is needed and the schema did not change in 4.0.
+- **The token is the `expires_at` value: the deadline plus a random fraction.**
+  `2026-01-01 00:01:00.482163` — the deadline to the second, then six random
+  digits. The deadline alone repeats when a key is released and claimed again
+  within a second (#48); no extra column is needed. Two consequences that must
+  stay: every SQL comparison of `expires_at` with "now" appends
+  `END_OF_SECOND` (`.999999`) to its right-hand side, because as text the
+  fraction sorts after the bare second; and `load()` / `claimedDeadline()`
+  drop the fraction (`deadline()`) before using the value as a time.
+- **A deadlock on the takeover race is "taken", outside a transaction only.**
+  Requests that find the same expired claim each delete it and insert their
+  own; InnoDB may pick one as the victim (#49). `insert()` answers false and
+  `deleteExpiredRow()` swallows it when `getTransaction()` is null; inside the
+  caller's transaction the database has rolled it back and the exception must
+  reach the caller. Detection is by `errorInfo` (MySQL 1213, PostgreSQL
+  `40P01`), not by exception class: `SerializationFailureException` does not
+  exist in every `yiisoft/db` ^2.0. `DeadlockTest` scripts the failure;
+  the real race is `CrossDatabaseMigrationTest`, and only its `mysql` leg
+  deadlocks.
+- **Keys compare byte for byte on every engine.** On the MySQL driver that is
+  `M261225000000CompareIdempotencyKeysByBytes` (`key` to `VARBINARY`, #51).
+  `M261225000100ClaimedDefaultsToFalse` fixes the `bit(1) DEFAULT b'1'` the
+  first migration produces there (#50). Both do nothing on other drivers.
 - **A body that is not valid UTF-8, or holds a NUL byte, is base64-encoded** and
   the row's `body_encoding` says so; a `text` column cannot hold those bytes
   (PostgreSQL rejects them) and failing in `store()` fails a request whose side

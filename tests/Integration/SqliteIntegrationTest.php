@@ -1311,7 +1311,7 @@ final class SqliteIntegrationTest
         Assert::same($storage->load(key: $key)?->response->body, 'owner');
     }
 
-    public function theClaimCarriesItsDeadlineAsTheToken(): void
+    public function theTokenIsTheDeadlineWithARandomFraction(): void
     {
         $storage = $this->createStorage(claimTtlSeconds: 90);
         $key = new IdempotencyKey(value: 'token');
@@ -1320,8 +1320,11 @@ final class SqliteIntegrationTest
         $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
 
         Assert::notNull($claim);
-        Assert::same($claim->token, '2026-06-11 12:01:30');
+        // the deadline to the second, then six random digits: the deadline
+        // alone repeats when a key is released and claimed again within a second
+        Assert::same(preg_match('/^2026-06-11 12:01:30\.\d{6}\z/', $claim->token), 1);
         Assert::same($claim->token, $this->fetchRow('token')['expires_at']);
+        Assert::same($storage->claimedDeadline(key: $key)?->format('Y-m-d H:i:s.u'), '2026-06-11 12:01:30.000000');
         Assert::true($claim->key->equals($key));
         Assert::true($claim->fingerprint->equals($fingerprint));
     }
@@ -1363,6 +1366,76 @@ final class SqliteIntegrationTest
 
         Assert::null($this->fetchRow('someone-elses'));
         Assert::same((int) $this->fetchRow('mine')['claimed'], 1);
+    }
+
+    /**
+     * A token is unique in practice, but the fences do not lean on that: a
+     * receipt acts only on the row of its own key, whatever other rows carry.
+     */
+    public function aReceiptActsOnlyOnTheRowOfItsOwnKey(): void
+    {
+        $storage = $this->createStorage(claimTtlSeconds: 90);
+        $fingerprint = new IdempotencyFingerprint(hash: 'h1');
+        $claim = $storage->claim(key: new IdempotencyKey(value: 'mine'), fingerprint: $fingerprint);
+        Assert::notNull($claim);
+        // another key's claim that happens to carry the same token
+        $this->db->createCommand()->insert('idempotency_keys', [
+            'key' => 'other',
+            'fingerprint' => 'h1',
+            'headers' => '{}',
+            'body' => '',
+            'expires_at' => $claim->token,
+            'claimed' => 1,
+        ])->execute();
+
+        Assert::true($storage->store(claim: $claim, record: IdempotencyRecord::restore(
+            key: new IdempotencyKey(value: 'mine'),
+            fingerprint: $fingerprint,
+            response: new IdempotencyResponse(statusCode: 200, headers: [], body: 'done'),
+            expiresAt: $this->now->modify('+3600 seconds'),
+        )));
+        Assert::same((int) ($this->fetchRow('other')['claimed'] ?? 0), 1);
+        Assert::same($this->fetchRow('other')['body'] ?? null, '');
+
+        $again = $storage->claim(key: new IdempotencyKey(value: 'again'), fingerprint: $fingerprint);
+        Assert::notNull($again);
+        $this->db->createCommand()->update('idempotency_keys', ['expires_at' => $again->token], ['key' => 'other'])->execute();
+
+        Assert::true($storage->release(claim: $again));
+        Assert::notNull($this->fetchRow('other'));
+        Assert::null($this->fetchRow('again'));
+    }
+
+    /**
+     * A finished record is not a claim even when its `expires_at` equals the
+     * token of the receipt: release() leaves it alone.
+     */
+    public function aReceiptDoesNotReleaseAFinishedRecordThatCarriesItsToken(): void
+    {
+        $storage = $this->createStorage(claimTtlSeconds: 90);
+        $claim = $storage->claim(key: new IdempotencyKey(value: 'done'), fingerprint: new IdempotencyFingerprint(hash: 'h1'));
+        Assert::notNull($claim);
+        $this->db->createCommand()->update('idempotency_keys', ['claimed' => 0], ['key' => 'done'])->execute();
+
+        Assert::false($storage->release(claim: $claim));
+        Assert::notNull($this->fetchRow('done'));
+    }
+
+    /**
+     * A claim's `expires_at` ends in a random fraction, and the sweep compares
+     * text: the claim is swept in the very second of its deadline, not a
+     * second later.
+     */
+    public function theSweepRemovesAClaimInTheSecondOfItsDeadline(): void
+    {
+        $storage = $this->createStorage(claimTtlSeconds: 90);
+        Assert::notNull($storage->claim(key: new IdempotencyKey(value: 'stale'), fingerprint: new IdempotencyFingerprint(hash: 'h1')));
+
+        $this->now = $this->now->modify('+89 seconds');
+        Assert::same($storage->deleteExpired(), 0);
+
+        $this->now = $this->now->modify('+1 second');
+        Assert::same($storage->deleteExpired(), 1);
     }
 
     private function makeDeletesFail(): void

@@ -19,8 +19,15 @@ composer require rasuvaeff/yii3-idempotency-db
   flag + `expires_at <= now`): an unconditional delete by key would let two
   requests at the TTL boundary wipe each other's claim and both run the handler.
 - `release()` deletes only the claim this storage instance took: it matches the
-  exact `expires_at` its own `claim()` wrote — the ownership token; a takeover
-  writes a later one, so a late release matches nothing.
+  exact `expires_at` its own `claim()` wrote — the ownership token: the deadline
+  to the second plus six random digits (`2026-01-01 00:01:00.482163`), unique
+  per claim, so a late release matches nothing.
+- A deadlock on the takeover race (MySQL error 1213, PostgreSQL 40P01) outside
+  a transaction is "the key is taken": `claim()` answers `null`, `load()`
+  ignores it. Inside the caller's transaction it is rethrown.
+- Keys compare byte for byte. On MySQL/MariaDB that needs
+  `M261225000000CompareIdempotencyKeysByBytes` (`key` VARCHAR → VARBINARY, one
+  table rebuild); before it `order-1` and `Order-1` are one key.
 - `store()` is fenced by the same token: a conditional `UPDATE` matching this
   instance's claim deadline; if that row is gone, the record is inserted only
   into an absent key — losing the duplicate-key race to a newer claim leaves
@@ -99,13 +106,15 @@ try {
 
 ### Migration
 
-Three migrations ship in `Rasuvaeff\Yii3IdempotencyDb\Migration`, all required
-(the third acts on MySQL/MariaDB only): `M260611000000CreateIdempotencyKeysTable` creates the table and
+Five migrations ship in `Rasuvaeff\Yii3IdempotencyDb\Migration`, all required
+(the last three act on MySQL/MariaDB only): `M260611000000CreateIdempotencyKeysTable` creates the table and
 `M260822000000AddBodyEncodingColumn` adds `body_encoding` (written by every
 claim; its `down()` needs a driver with `DROP COLUMN`, which SQLite lacks);
 `M261223000000WidenIdempotencyBody` widens `body` to `LONGTEXT` — without it a
 response over 65,535 bytes is not stored and a retry after the claim TTL runs
-the handler again.
+the handler again; `M261225000000CompareIdempotencyKeysByBytes` makes `key`
+`VARBINARY`; `M261225000100ClaimedDefaultsToFalse` sets the default of `claimed`
+to false.
 
 Class is namespaced since 2.0 — register with
 `MigrationService::setSourceNamespaces()` (`['Rasuvaeff\Yii3IdempotencyDb\Migration']`),
