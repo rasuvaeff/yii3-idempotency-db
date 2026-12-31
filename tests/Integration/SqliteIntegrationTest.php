@@ -882,6 +882,42 @@ final class SqliteIntegrationTest
         $storage->load(key: new IdempotencyKey(value: 'bad-key'));
     }
 
+    /**
+     * A row written in a format this version does not know, as after a
+     * rollback: an error while it is live, and gone once it has expired.
+     */
+    public function loadRemovesAnExpiredRecordItCannotDecode(): void
+    {
+        $this->db->createCommand(sql: '
+            INSERT INTO idempotency_keys ("key", fingerprint, status_code, headers, body, expires_at, claimed)
+            VALUES (:key, :fingerprint, 200, :headers, :body, :expires_at, 0)
+        ')->bindValues([
+            ':key' => 'newer-format',
+            ':fingerprint' => 'hash',
+            ':headers' => 'v9:unknown',
+            ':body' => 'body',
+            ':expires_at' => $this->now->modify('+10 seconds')->format('Y-m-d H:i:s'),
+        ])->execute();
+        $storage = $this->createStorage();
+        $key = new IdempotencyKey(value: 'newer-format');
+
+        $refused = null;
+
+        try {
+            $storage->load(key: $key);
+        } catch (InvalidRecordRowException $e) {
+            $refused = $e;
+        }
+        Assert::notNull($refused);
+        Assert::notNull($this->fetchRow('newer-format'));
+
+        $this->now = $this->now->modify('+10 seconds');
+
+        Assert::null($storage->load(key: $key));
+        Assert::null($this->fetchRow('newer-format'));
+        Assert::notNull($storage->claim(key: $key, fingerprint: new IdempotencyFingerprint(hash: 'hash')));
+    }
+
     #[DataProvider('stringClaimedFlagProvider')]
     public function loadTreatsStringClaimedFlagAsActive(string $claimedValue): void
     {
