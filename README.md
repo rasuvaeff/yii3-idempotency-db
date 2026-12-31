@@ -141,7 +141,7 @@ table.
 | `key` | `VARCHAR(255)` PK | Idempotency key value |
 | `fingerprint` | `VARCHAR(64)` | SHA-256 hash of method + path + query + body |
 | `status_code` | `SMALLINT` | HTTP response status code |
-| `headers` | `TEXT` | JSON-encoded response headers (`array<string, list<string>>`) |
+| `headers` | `TEXT` | JSON-encoded response headers (`array<string, list<string>>`); `["base64", …]` when a value is not UTF-8 |
 | `body` | `TEXT`; `LONGTEXT` on MySQL/MariaDB | Response body (base64 when `body_encoding` says so) |
 | `body_encoding` | `VARCHAR(16)` | `plain` or `base64` — how `body` is stored |
 | `expires_at` | `VARCHAR(30)` | Expiration timestamp (UTC, `Y-m-d H:i:s`) |

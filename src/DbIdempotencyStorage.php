@@ -14,7 +14,6 @@ use Rasuvaeff\Idempotency\IdempotencyRecord;
 use Rasuvaeff\Idempotency\IdempotencyStorage;
 use Yiisoft\Db\Connection\ConnectionInterface;
 use Yiisoft\Db\Exception\Exception;
-use Yiisoft\Db\Exception\IntegrityException;
 use Yiisoft\Db\Query\Query;
 use Yiisoft\Db\Transaction\TransactionInterface;
 
@@ -54,6 +53,8 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
 
     /** MySQL and MariaDB: "Deadlock found when trying to get lock". */
     private const int MYSQL_DEADLOCK = 1213;
+    private const int MYSQL_DUPLICATE_ENTRY = 1062;
+    private const string PGSQL_UNIQUE_VIOLATION = '23505';
 
     /** PostgreSQL: `deadlock_detected`. */
     private const string PGSQL_DEADLOCK = '40P01';
@@ -225,7 +226,7 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
             throw new \InvalidArgumentException('Idempotency record does not belong to the claim');
         }
 
-        $headers = json_encode(value: $record->response->headers, flags: JSON_THROW_ON_ERROR);
+        $headers = $this->encodeHeaders($record->response->headers);
         [$body, $encoding] = $this->encodeBody($record->response->body);
 
         if ($this->fencedUpdate(record: $record, headers: $headers, body: $body, encoding: $encoding, token: $claim->token) > 0) {
@@ -294,10 +295,8 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
     {
         try {
             $this->db->createCommand()->insert(table: $this->table, columns: $columns)->execute();
-        } catch (IntegrityException) {
-            return false;
         } catch (Exception $failure) {
-            if ($this->lostToARival($failure)) {
+            if ($this->isDuplicateKey($failure) || $this->lostToARival($failure)) {
                 return false;
             }
 
@@ -305,6 +304,22 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
         }
 
         return true;
+    }
+
+    /**
+     * Told by the answer of the driver, not by IntegrityException: yiisoft/db
+     * raises that for every SQLSTATE HY... too — a locked database, a lock wait
+     * timeout, a lost connection — and none of them says that the key is taken.
+     */
+    private function isDuplicateKey(Exception $failure): bool
+    {
+        $errorInfo = $failure->errorInfo ?? [];
+
+        return match ($this->db->getDriverName()) {
+            'mysql' => ($errorInfo[1] ?? null) === self::MYSQL_DUPLICATE_ENTRY,
+            'pgsql' => ($errorInfo[0] ?? null) === self::PGSQL_UNIQUE_VIOLATION,
+            default => str_contains((string) ($errorInfo[2] ?? ''), 'UNIQUE constraint failed'),
+        };
     }
 
     private function lostToARival(Exception $failure): bool
@@ -385,6 +400,26 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
         }
 
         $this->deleteExpired();
+    }
+
+    /**
+     * JSON holds valid UTF-8 only, and a header value may be any bytes: a file
+     * name in Latin-1, for one. Failing here would lose the response of a
+     * request whose side effects are committed, so such headers go in as
+     * base64 inside a JSON list, a shape plain headers never have.
+     *
+     * @param array<string, list<string>> $headers
+     */
+    private function encodeHeaders(array $headers): string
+    {
+        try {
+            return json_encode(value: $headers, flags: JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return json_encode(
+                value: [RecordRowMapper::ENCODING_BASE64, array_map(static fn(array $values): array => array_map(base64_encode(...), $values), $headers)],
+                flags: JSON_THROW_ON_ERROR,
+            );
+        }
     }
 
     /**
