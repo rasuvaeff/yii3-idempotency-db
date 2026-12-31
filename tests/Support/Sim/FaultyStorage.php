@@ -52,12 +52,12 @@ final readonly class FaultyStorage implements IdempotencyStorage, ClaimedFingerp
     #[\Override]
     public function claimedFingerprint(IdempotencyKey $key): ?IdempotencyFingerprint
     {
-        return $this->inner->claimedFingerprint($key);
+        return $this->faults->around('claimedFingerprint', fn(): ?IdempotencyFingerprint => $this->inner->claimedFingerprint($key));
     }
 
     #[\Override]
     public function claimedDeadline(IdempotencyKey $key): ?\DateTimeImmutable
     {
-        return $this->inner->claimedDeadline($key);
+        return $this->faults->around('claimedDeadline', fn(): ?\DateTimeImmutable => $this->inner->claimedDeadline($key));
     }
 }
