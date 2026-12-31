@@ -111,15 +111,14 @@ final readonly class DbIdempotencyStorage implements IdempotencyStorage, Claimed
             return null;
         }
 
-        $record = $mapper->map(row: $row);
-
-        if ($record->isExpired($this->clock)) {
+        // before decoding: an expired row must go even when this version cannot read it
+        if ($this->clock->now() >= $mapper->expiresAt(row: $row)) {
             $this->deleteExpiredRow(key: $key, claimed: false);
 
             return null;
         }
 
-        return $record;
+        return $mapper->map(row: $row);
     }
 
     /**

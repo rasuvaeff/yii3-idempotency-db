@@ -39,7 +39,8 @@ composer require rasuvaeff/yii3-idempotency-db
   write; `body_encoding` records which form the row holds.
 - `claim()` returns `false` only on duplicate key; other DB errors propagate.
 - Timestamps are stored in UTC (`Y-m-d H:i:s`).
-- Invalid row data throws `InvalidRecordRowException`.
+- Invalid row data throws `InvalidRecordRowException`; an expired row is deleted
+  without being decoded.
 - `key` is a SQL reserved word — always quoted in raw SQL.
 - `headers` stored as JSON `array<string, list<string>>`.
 

@@ -86,6 +86,9 @@ claim writes. An installation created before that column existed must run
 Reverting the second one needs a driver that implements `DROP COLUMN`, which
 `yiisoft/db-sqlite` does not.
 
+Rolling back to 4.2.0 from a later version needs `deleteExpired()`: 4.2.0 cannot
+read every record the later one wrote. See [UPGRADE.md](UPGRADE.md).
+
 `M261223000000WidenIdempotencyBody` widens `body` from `TEXT` to `LONGTEXT` on
 MySQL and MariaDB and does nothing elsewhere. `TEXT` ends at 65,535 bytes there
 (about 48 KB of binary, which is stored as base64). A longer response is sent to

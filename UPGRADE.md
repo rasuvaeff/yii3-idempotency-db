@@ -6,6 +6,17 @@ No migration and no code change in the application. The middleware now comes
 from `rasuvaeff/idempotency` 1.0; `composer update` moves the family together.
 What changed in its answers is in UPGRADE.md of `rasuvaeff/yii3-idempotency`.
 
+### Rolling back to 4.2.0
+
+4.2.1 and later store a response header that is not valid UTF-8 as
+`["base64", …]`. 4.2.0 cannot read such a record: a request with its key fails
+with `InvalidRecordRowException`, also after the record has expired.
+
+- Run `deleteExpired()` after the rollback, and again when the TTL of the
+  records 4.2.1 wrote is over. It removes the expired ones.
+- Do not delete records that have not expired. A retry of such a request would
+  run its handler a second time.
+
 ## 4.0 → 4.1
 
 ### MySQL and MariaDB: run the two new migrations

@@ -140,6 +140,9 @@ make release-check
   the row's `body_encoding` says so; a `text` column cannot hold those bytes
   (PostgreSQL rejects them) and failing in `store()` fails a request whose side
   effects are already committed.
+- **`load()` compares `expires_at` before it decodes the row.** A row in a
+  format this version does not know is an error while it is live and is deleted
+  once it has expired; the other way round it blocks its key for good.
 - **No literal DEFAULT on a TEXT column.** MySQL rejects it outright (error 1101)
   and `migrate:up` aborts having created nothing. VARCHAR defaults are fine.
 - **`CrossDatabaseMigrationTest` is the only place the DDL meets a real
