@@ -141,7 +141,7 @@ false в MySQL и MariaDB, где первая миграция оставила
 | `key` | `VARCHAR(255)` PK | Значение ключа идемпотентности |
 | `fingerprint` | `VARCHAR(64)` | SHA-256 хеш method + path + query + body |
 | `status_code` | `SMALLINT` | HTTP status code ответа |
-| `headers` | `TEXT` | JSON-закодированные заголовки ответа (`array<string, list<string>>`) |
+| `headers` | `TEXT` | JSON-закодированные заголовки ответа (`array<string, list<string>>`); `["base64", …]`, когда значение не в UTF-8 |
 | `body` | `TEXT`; `LONGTEXT` в MySQL/MariaDB | Тело ответа (base64, если так говорит `body_encoding`) |
 | `body_encoding` | `VARCHAR(16)` | `plain` или `base64` — как хранится `body` |
 | `expires_at` | `VARCHAR(30)` | Timestamp истечения (UTC, `Y-m-d H:i:s`) |

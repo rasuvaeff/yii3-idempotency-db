@@ -148,6 +148,24 @@ final class SqliteIntegrationTest
         Assert::same((int) $row['claimed'], 0);
     }
 
+    public function headersJsonCannotHoldAreReplayedByteForByte(): void
+    {
+        $storage = $this->createStorage();
+        $key = new IdempotencyKey(value: 'order-123');
+        $fingerprint = new IdempotencyFingerprint(hash: 'abc123');
+        $headers = ['Content-Disposition' => ["attachment; filename=\"caf\xE9.pdf\"", 'plain'], 'X-Id' => ['42']];
+        $claim = $storage->claim(key: $key, fingerprint: $fingerprint);
+
+        Assert::true($storage->store(claim: $claim, record: IdempotencyRecord::restore(
+            key: $key,
+            fingerprint: $fingerprint,
+            response: new IdempotencyResponse(statusCode: 201, headers: $headers, body: 'pdf'),
+            expiresAt: $this->now->modify('+3600 seconds'),
+        )));
+
+        Assert::same($storage->load($key)?->response->headers, $headers);
+    }
+
     public function loadFiltersByKeyAmongMultipleRecords(): void
     {
         $storage = $this->createStorage();
